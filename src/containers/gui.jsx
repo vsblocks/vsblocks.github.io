@@ -15,6 +15,7 @@ import {
     SOUNDS_TAB_INDEX,
     GIT_TAB_INDEX,
     ADDONS_TAB_INDEX,
+    ASSETS_TAB_INDEX,
     VARIABLES_TAB_INDEX,
     FILES_TAB_INDEX,
 } from "../reducers/editor-tab";
@@ -176,6 +177,8 @@ const mapStateToProps = (state) => {
             state.scratchGui.editorTab.activeTabIndex === GIT_TAB_INDEX,
         addonsTabVisible: 
             state.scratchGui.editorTab.activeTabIndex === ADDONS_TAB_INDEX,
+        assetsTabVisible:
+            state.scratchGui.editorTab.activeTabIndex === ASSETS_TAB_INDEX,
         variablesTabVisible:
             state.scratchGui.editorTab.activeTabIndex === VARIABLES_TAB_INDEX,
         filesTabVisible:
@@ -202,6 +205,7 @@ const mapDispatchToProps = (dispatch) => ({
     onActivateSoundsTab: () => dispatch(activateTab(SOUNDS_TAB_INDEX)),
     onActivateGitTab: () => dispatch(activateTab(GIT_TAB_INDEX)),
     onActivateAddonsTab:  () => dispatch(activateTab(ADDONS_TAB_INDEX)),
+    onActivateAssetsTab: () => dispatch(activateTab(ASSETS_TAB_INDEX)),
     onActivateVariablesTab: () => dispatch(activateTab(VARIABLES_TAB_INDEX)),
     onActivateFilesTab: () => dispatch(activateTab(FILES_TAB_INDEX)),
     onRequestCloseBackdropLibrary: () => dispatch(closeBackdropLibrary()),

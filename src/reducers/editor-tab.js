@@ -6,8 +6,9 @@ const COSTUMES_TAB_INDEX = 1;
 const SOUNDS_TAB_INDEX = 2;
 const GIT_TAB_INDEX = 3;
 const ADDONS_TAB_INDEX = 4;
-const VARIABLES_TAB_INDEX = 5;
-const FILES_TAB_INDEX = 6;
+const ASSETS_TAB_INDEX = 5;
+const VARIABLES_TAB_INDEX = 6;
+const FILES_TAB_INDEX = 7;
 
 const initialState = {
     activeTabIndex: BLOCKS_TAB_INDEX
@@ -41,6 +42,7 @@ export {
     SOUNDS_TAB_INDEX,
     GIT_TAB_INDEX,
     ADDONS_TAB_INDEX,
+    ASSETS_TAB_INDEX,
     VARIABLES_TAB_INDEX,
     FILES_TAB_INDEX
 };

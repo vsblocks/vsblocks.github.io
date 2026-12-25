@@ -38,6 +38,7 @@ import {
     COSTUMES_TAB_INDEX
 } from '../reducers/editor-tab';
 
+import { takePendingSound } from '../lib/pending-sound';
 import { setRestore } from '../reducers/restore-deletion';
 import { showStandardAlert, closeAlertWithId } from '../reducers/alerts';
 
@@ -56,7 +57,7 @@ class SoundTab extends React.Component {
             'handleDrop',
             'setFileInput'
         ]);
-        this.state = { selectedSoundIndex: 0 };
+        this.state = { selectedSoundIndex: takePendingSound() };
     }
 
     componentWillReceiveProps (nextProps) {

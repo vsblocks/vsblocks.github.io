@@ -882,6 +882,11 @@ export default async function ({ addon, console }) {
     vm.emitWorkspaceUpdate();
   }
 
+  // quick open (Ctrl+P) asks for a tab by id
+  window.addEventListener('vs:open-tab', e => {
+    if (safeEnsure() && tabById(e.detail)) selectTab(e.detail);
+  });
+
   function addTab(select = true, name = '') {
     if (!safeEnsure()) return null;
     let n = tabs.length + 1;

@@ -21,6 +21,8 @@ import SoundTab from '../../containers/sound-tab.jsx';
 import VariablesTab from '../../containers/variables-tab.jsx';
 import GitTab from '../../containers/git-tab.jsx';
 import AddonsTab from '../../containers/addons-tab.jsx';
+import AssetManager from '../../containers/asset-manager.jsx';
+import Workbench from '../../containers/workbench.jsx';
 import FilesTab from '../../containers/files-tab.jsx';
 import StageWrapper from '../../containers/stage-wrapper.jsx';
 import Loader from '../loader/loader.jsx';
@@ -60,6 +62,7 @@ import soundsIcon from './icon--sounds.svg';
 import gitIcon from './icon--git.svg';
 import variablesIcon from './icon--variables.svg';
 import filesIcon from './icon--files.svg';
+import assetsIcon from './icon--assets.svg';
 
 const urlParams = new URLSearchParams(location.search);
 
@@ -174,6 +177,8 @@ const GUIComponent = props => {
         soundsTabVisible,
         gitTabVisible,
         addonsTabVisible,
+        assetsTabVisible,
+        onActivateAssetsTab,
         variablesTabVisible,
         filesTabVisible,
         stageSizeMode,
@@ -297,6 +302,18 @@ const GUIComponent = props => {
                 />
             </ContextMenuWrapTab>
         </Tab>);
+    const assetsTab = (<Tab
+        className={tabClassNames.tab}
+        key="assets"
+        title="Assets"
+        onClick={onActivateAssetsTab}
+    >
+        <img
+            draggable={false}
+            src={assetsIcon}
+        />
+        <span>{'Assets'}</span>
+    </Tab>);
     const variablesTab = (<Tab className={classNames(tabClassNames.tab, tabOrder.includes('variable') ? null : styles.tabDisabled)} onClick={onActivateVariablesTab}>
             <ContextMenuWrapTab tabId="variable">
                 <img
@@ -330,6 +347,7 @@ const GUIComponent = props => {
         sound: soundsTab,
         git: gitTab,
         addons: addonsTab,
+        assets: assetsTab,
         // file: filesTab,
     };
 
@@ -351,7 +369,8 @@ const GUIComponent = props => {
 
     //     return enabledTabs;
     // })();
-    const addTabButtonDisabled = tabOrder.length >= Object.keys(tabPairs).length;
+    // The assets tab is always there, so it doesn't count as one that can be added.
+    const addTabButtonDisabled = tabOrder.length >= Object.keys(tabPairs).length - 1;
 
     const addTabToEditor = (tabId) => {
         const tabOrder = getTabOrder();
@@ -528,6 +547,13 @@ const GUIComponent = props => {
                         onToggleLoginOpen={onToggleLoginOpen}
                     />
                 ) : null}
+                {isPlayground ? null : (
+                    <Workbench
+                        vm={vm}
+                        onClickTheme={onClickTheme}
+                        onStartSelectingFileUpload={onStartSelectingFileUpload}
+                    />
+                )}
                 <Box className={classNames(styles.bodyWrapper, isPlayground ? styles.bodyWrapperPlayground : null)}>
                     <Box className={styles.flexWrapper}>
                         <Box className={styles.editorWrapper}>
@@ -698,6 +724,9 @@ const GUIComponent = props => {
                                     {addonsTabVisible ? <AddonsTab vm={vm} /> : null}
                                 </TabPanel>
                                 <TabPanel className={tabClassNames.tabPanel}>
+                                    {assetsTabVisible ? <AssetManager vm={vm} /> : null}
+                                </TabPanel>
+                                <TabPanel className={tabClassNames.tabPanel}>
                                     {variablesTabVisible ? <VariablesTab vm={vm} /> : null}
                                 </TabPanel>
                             </Tabs>
@@ -773,6 +802,7 @@ GUIComponent.propTypes = {
     onActivateSoundsTab: PropTypes.func,
     onActivateGitTab: PropTypes.func,
     onActivateAddonsTab: PropTypes.func,
+    onActivateAssetsTab: PropTypes.func,
     onActivateVariablesTab: PropTypes.func,
     onActivateFilesTab: PropTypes.func,
     onActivateTab: PropTypes.func,

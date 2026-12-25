@@ -1,0 +1,144 @@
+.status {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 60;
+    display: flex;
+    align-items: stretch;
+    height: 1.5rem;
+    padding: 0 0.25rem;
+    background: #232323;
+    color: #e6e6e6;
+    border-top: 1px solid #3a3a3a;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3125rem;
+    min-width: 0;
+    padding: 0 0.5rem;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+}
+
+button.item {
+    cursor: pointer;
+}
+
+button.item:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.item:focus-visible {
+    outline: 1px solid #3cb0ee;
+    outline-offset: -1px;
+}
+
+.text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.spacer {
+    flex: 1;
+}
+
+.backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 520;
+}
+
+.palette {
+    --pl-bg: #ffffff;
+    --pl-border: #c5ccda;
+    --pl-text: #3f4459;
+    --pl-muted: #767d92;
+    --pl-active: #dcebfa;
+    --pl-focus: #0a72b8;
+
+    position: absolute;
+    top: 2.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    width: 36rem;
+    max-width: calc(100vw - 2rem);
+    max-height: 60vh;
+    background: var(--pl-bg);
+    color: var(--pl-text);
+    border: 1px solid var(--pl-border);
+    border-radius: 4px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 0.8125rem;
+}
+
+[theme="dark"] .palette {
+    --pl-bg: #1e1e1e;
+    --pl-border: #454545;
+    --pl-text: #e6e6e6;
+    --pl-muted: #9d9d9d;
+    --pl-active: #17364c;
+    --pl-focus: #3cb0ee;
+}
+
+.input {
+    margin: 0.375rem;
+    height: 1.875rem;
+    flex-shrink: 0;
+    padding: 0 0.5rem;
+    background: var(--pl-bg);
+    color: var(--pl-text);
+    border: 1px solid var(--pl-focus);
+    border-radius: 2px;
+    outline: none;
+    font: inherit;
+}
+
+.list {
+    overflow-y: auto;
+    margin: 0;
+    padding: 0 0 0.25rem;
+    list-style: none;
+}
+
+.option {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.3125rem 0.75rem;
+    cursor: pointer;
+}
+
+.option-active {
+    composes: option;
+    background: var(--pl-active);
+}
+
+.label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.detail {
+    flex-shrink: 0;
+    color: var(--pl-muted);
+}
+
+.empty {
+    padding: 0.375rem 0.75rem 0.625rem;
+    color: var(--pl-muted);
+}

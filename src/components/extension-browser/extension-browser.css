@@ -1,0 +1,393 @@
+.layout {
+    --ex-page: #e9f1fc;
+    --ex-surface: #ffffff;
+    --ex-panel: #e5f0ff;
+    --ex-border: rgba(0, 0, 0, 0.15);
+    --ex-text: #575e75;
+    --ex-strong: #232323;
+    --ex-hover: rgba(0, 0, 0, 0.05);
+    --ex-focus: #0a72b8;
+
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    height: calc(100vh - 3.125rem);
+    background: var(--ex-page);
+    color: var(--ex-text);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 0.875rem;
+}
+
+[theme="dark"] .layout {
+    --ex-page: #1e1e1e;
+    --ex-surface: #111111;
+    --ex-panel: #111111;
+    --ex-border: rgba(255, 255, 255, 0.15);
+    --ex-text: #d4d4d4;
+    --ex-strong: #ffffff;
+    --ex-hover: rgba(255, 255, 255, 0.07);
+    --ex-focus: #3cb0ee;
+}
+
+.layout button,
+.layout input {
+    font: inherit;
+    color: inherit;
+}
+
+.layout button:focus-visible,
+.layout input:focus-visible,
+.layout a:focus-visible {
+    outline: 2px solid var(--ex-focus);
+    outline-offset: 1px;
+}
+
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    width: 16rem;
+    flex-shrink: 0;
+    padding: 0.75rem;
+    gap: 0.5rem;
+    background: var(--ex-panel);
+    border-right: 1px solid var(--ex-border);
+}
+
+.search {
+    height: 2.25rem;
+    flex-shrink: 0;
+    padding: 0 0.625rem;
+    background: var(--ex-surface);
+    border: 1px solid var(--ex-border);
+    border-radius: 4px;
+}
+
+.scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.scope,
+.tag {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.3125rem 0.5rem;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+}
+
+.scope:hover,
+.tag:hover {
+    background: var(--ex-hover);
+}
+
+.scope-active {
+    color: var(--ex-strong);
+    font-weight: bold;
+    background: var(--ex-hover);
+}
+
+.tag input {
+    margin: 0;
+}
+
+.count {
+    margin-left: auto;
+    opacity: 0.6;
+    font-weight: normal;
+    font-variant-numeric: tabular-nums;
+}
+
+.divider {
+    margin: 0.5rem 0;
+    border: none;
+    border-top: 1px solid var(--ex-border);
+}
+
+.custom {
+    flex-shrink: 0;
+    padding: 0.625rem;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+.layout .custom {
+    background: #232323;
+    color: #ffffff;
+}
+
+[theme="dark"] .layout .custom {
+    background: #e6e6e6;
+    color: #111111;
+}
+
+.main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 1rem 0.375rem;
+}
+
+.spacer {
+    flex: 1;
+}
+
+.shift-hint {
+    opacity: 0.6;
+    font-size: 0.75rem;
+}
+
+.clear {
+    padding: 0;
+    border: none;
+    background: none;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.view-button {
+    padding: 0.25rem 0.75rem;
+    background: var(--ex-surface);
+    border: 1px solid var(--ex-border);
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.results {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.5rem 1rem 1.5rem;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+    gap: 0.75rem;
+}
+
+.card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--ex-surface);
+    border: 2px solid var(--ex-border);
+    border-radius: 0.5rem;
+}
+
+.card:hover {
+    border-color: var(--ex-strong);
+}
+
+.card-button {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+}
+
+.layout .card-button:focus-visible {
+    outline-offset: -3px;
+}
+
+.disabled {
+    opacity: 0.5;
+}
+
+.disabled:hover {
+    border-color: var(--ex-border);
+}
+
+.disabled .card-button {
+    cursor: default;
+}
+
+.banner {
+    position: relative;
+    aspect-ratio: 2 / 1;
+    background: var(--ex-hover);
+}
+
+.banner img {
+    position: absolute;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 0.375rem;
+    padding: 0.625rem 0.75rem 0.75rem;
+}
+
+.title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.inset {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.375rem;
+    background: #0fbd8c;
+}
+
+.inset-turbowarp {
+    background: #ff4c4c;
+}
+
+.inset img {
+    width: 1.25rem;
+    height: 1.25rem;
+    object-fit: contain;
+}
+
+.name {
+    flex: 1;
+    min-width: 0;
+    color: var(--ex-strong);
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
+
+/* sits above the full-card button */
+.icon-button,
+.meta a {
+    position: relative;
+    z-index: 2;
+}
+
+.icon-button {
+    flex-shrink: 0;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0.125rem;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+
+.icon-button img {
+    width: 100%;
+    height: 100%;
+}
+
+.dim {
+    filter: brightness(0);
+    opacity: 0.3;
+}
+
+[theme="dark"] .dim {
+    filter: saturate(0) brightness(255);
+}
+
+.icon-button:hover .dim {
+    opacity: 1;
+}
+
+.description {
+    line-height: 1.35;
+    white-space: pre-line;
+}
+
+.added {
+    align-self: flex-start;
+    padding: 0.125rem 0.375rem;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    font-size: 0.75rem;
+}
+
+.meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.125rem 0.875rem;
+    margin-top: auto;
+    padding-top: 0.25rem;
+    font-size: 0.75rem;
+    opacity: 0.8;
+}
+
+.credit {
+    overflow-wrap: anywhere;
+}
+
+.requires {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.requires img {
+    width: 1rem;
+    height: 1rem;
+}
+
+[theme="dark"] .requires img {
+    filter: brightness(0) invert(1);
+}
+
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+.list .card {
+    flex-direction: row;
+    flex-shrink: 0;
+}
+
+.list .banner {
+    width: 9rem;
+    flex-shrink: 0;
+    align-self: center;
+}
+
+.list .body {
+    padding: 0.5rem 0.75rem;
+}
+
+.empty {
+    padding: 3rem 1rem;
+    text-align: center;
+}
+
+@media (max-width: 800px) {
+    .sidebar {
+        width: 12rem;
+    }
+
+    .shift-hint {
+        display: none;
+    }
+}

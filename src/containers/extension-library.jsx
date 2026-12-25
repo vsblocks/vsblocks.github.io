@@ -9,7 +9,7 @@ import { manuallyTrustExtension } from './tw-security-manager.jsx';
 import extensionLibraryContent from '../lib/libraries/extensions/index.jsx';
 import extensionTags from '../lib/libraries/extension-tags';
 
-import LibraryComponent from '../components/library/library.jsx';
+import ExtensionBrowser from '../components/extension-browser/extension-browser.jsx';
 import extensionIcon from '../components/action-menu/icon--sprite.svg';
 
 const messages = defineMessages({
@@ -34,11 +34,6 @@ const messages = defineMessages({
         defaultMessage: 'This extension is not recommended for real projects. It may be unstable and cause problems with your project later on. Are you sure you want to enable it?',
         description: 'Confirm loading buggy and unstable extension',
         id: 'pm.confirmBuggyUnstableExtension'
-    },
-    libraryHeader: {
-        defaultMessage: 'Extensions',
-        description: 'Header for the extension picker',
-        id: 'pm.costumeLibrary.extensionsHeader'
     }
 });
 
@@ -217,15 +212,11 @@ class ExtensionLibrary extends React.PureComponent {
             ...extension
         }));
         return (
-            <LibraryComponent
+            <ExtensionBrowser
                 data={extensionLibraryThumbnailData}
-                filterable={true}
                 tags={extensionTags}
-                id="extensionLibrary"
-                actor="ExtensionLibrary"
-                header={this.props.intl.formatMessage(messages.libraryHeader)}
                 title={this.props.intl.formatMessage(messages.extensionTitle)}
-                visible={this.props.visible}
+                isAdded={id => this.props.vm.extensionManager.isExtensionLoaded(id)}
                 onItemSelected={this.handleItemSelect}
                 onRequestClose={this.props.onRequestClose}
             />
