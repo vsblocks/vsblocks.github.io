@@ -595,11 +595,9 @@ export default async function ({ addon, console }) {
     if (at !== -1) workspace.listeners_.splice(at, 1);
   }
 
-  const blockSpace = (workspace && workspace.getInjectionDiv && workspace.getInjectionDiv()) ||
+  let blockSpace = (workspace && workspace.getInjectionDiv && workspace.getInjectionDiv()) ||
     document.querySelector('.injectionDiv');
   if (!blockSpace) { warn('block area not found'); return; }
-  const flyout = blockSpace.querySelector('.blocklyFlyout');
-  const toolbox = blockSpace.querySelector('.blocklyToolboxDiv');
   const scrollBar = document.createElement('div');
   scrollBar.classList.add('tab-scrollbar');
   const tabScroller = document.createElement('div');
@@ -609,8 +607,22 @@ export default async function ({ addon, console }) {
   tabWrapper.classList.add('tab-wrapper');
   tabWrapper.appendChild(tabScroller);
   tabWrapper.appendChild(scrollBar);
+  // Changing the language rebuilds the whole editor, so move the tab strip to the new block area.
+  function followEditor() {
+    if (blockSpace.isConnected) return;
+    const next = document.querySelector('[class*="blocks_blocks"] .injectionDiv');
+    if (!next) return;
+    blockSpace = next;
+    blockSpace.appendChild(tabWrapper);
+    viewOwner = null;
+    viewOwnerTarget = null;
+    vm.emitWorkspaceUpdate();
+  }
   (function animateBar() {
     try {
+      followEditor();
+      const flyout = blockSpace.querySelector('.blocklyFlyout');
+      const toolbox = blockSpace.querySelector('.blocklyToolboxDiv');
       const boundSize = blockSpace.getBoundingClientRect();
       const right = Math.max(flyout ? flyout.getBoundingClientRect().right : 0, toolbox ? toolbox.getBoundingClientRect().right : 0);
       tabWrapper.style.width = `calc(100% - ${right - boundSize.left}px)`;

@@ -85,6 +85,7 @@
 }
 
 .tab {
+    position: relative;
     flex: 0 0 auto;
     flex-grow: 0;
     height: calc(var(--tamanho));
@@ -203,18 +204,29 @@
 .tab.is-selected {
     color: $motion-primary;
     background-color: transparent;
-    box-shadow: inset 2px 0 0 #0a72b8;
     z-index: 4;
     /* Make sure selected is always above */
 }
 
-[dir="rtl"] .tab.is-selected {
-    box-shadow: inset -2px 0 0 #0a72b8;
+/* the assets tab and the others share this marker */
+.tab.is-selected::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 25%;
+    height: 50%;
+    width: 3px;
+    border-radius: 3px;
+    background: #0a72b8;
+}
+
+[dir="rtl"] .tab.is-selected::before {
+    left: auto;
+    right: 2px;
 }
 
 [theme="dark"] .tab.is-selected {
     background-color: transparent;
-    box-shadow: inset 2px 0 0 #3cb0ee;
 }
 
 .tab img {
@@ -226,6 +238,10 @@
 .tab:hover img,
 .tab.is-selected img {
     opacity: 1;
+}
+
+[theme="dark"] .tab.is-selected::before {
+    background: #3cb0ee;
 }
 
 .tab:focus-visible {
