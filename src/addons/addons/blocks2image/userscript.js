@@ -415,7 +415,7 @@ export default async function ({ addon, console, msg }) {
     .sa-git-added > .blocklyPath { stroke: ${c.added} !important; stroke-width: 3px !important; }
     .sa-git-modified > .blocklyPath { stroke: ${c.modified} !important; stroke-width: 3px !important; stroke-dasharray: 7 4; }
 
-    .sa-git-panel { position: absolute; top: 8px; right: 12px; z-index: 30; display: flex; flex-direction: column;
+    .sa-git-panel { position: absolute; top: 3.25rem; right: 12px; z-index: 30; display: flex; flex-direction: column;
       align-items: flex-end; gap: 6px; width: min(360px, 72%); font: 600 12px/1.35 ${FONT}; color: var(--text-primary, #575e75); }
     .sa-git-panel[hidden] { display: none !important; }
     .sa-git-pill, .sa-git-btn, .sa-git-target, .sa-git-item { font: inherit; color: inherit; cursor: pointer; }
@@ -479,7 +479,8 @@ export default async function ({ addon, console, msg }) {
       diff = null;
     } else {
       try {
-        const raw = vm.toJSON();
+        // sem compactar IDs, para comparar bloco a bloco com o que está no GitHub
+        const raw = vm.toJSON(null, { allowOptimization: false });
         diff = diffProjects(baseline.json, typeof raw === "string" ? JSON.parse(raw) : raw);
       } catch (e) {
         console.warn("Não foi possível comparar o projeto com o commit:", e);
@@ -1213,7 +1214,7 @@ function blockSig(b) {
   if (Array.isArray(b)) return stable(b);
   const inputs = {};
   for (const k of Object.keys(b.inputs || {})) inputs[k] = inputSig(b.inputs[k]);
-  return stable([b.opcode, b.fields || {}, inputs, b.mutation || null]);
+  return stable([b.opcode, plainFields(b.fields), inputs, plainMutation(b.mutation)]);
 }
 
 const fieldValue = (f) => (Array.isArray(f) ? String(f[0]) : String(f));
@@ -1259,8 +1260,22 @@ function describeChange(before, after) {
     if (inputSig(a) !== inputSig(b)) lines.push(`${k}: ${inputValue(a) || "—"} → ${inputValue(b) || "—"}`);
   }
 
-  if (stable(before.mutation || null) !== stable(after.mutation || null)) lines.push("mutação alterada");
+  if (stable(plainMutation(before.mutation)) !== stable(plainMutation(after.mutation))) lines.push("mutação alterada");
   return lines;
+}
+
+// o editor gera IDs novos para os campos de menu a cada redesenho: só o valor conta
+function plainFields(fields) {
+  return Object.fromEntries(Object.entries(fields || {}).map(([name, f]) => [name, Array.isArray(f) ? f[0] : f]));
+}
+
+// os dados das abas (Code Editor Tabbing) não são mudança no bloco
+function plainMutation(mutation) {
+  if (!mutation) return null;
+  const copy = { ...mutation };
+  delete copy.tabId;
+  delete copy.tabList;
+  return Object.keys(copy).some((k) => k !== "tagName" && k !== "children") || copy.children?.length ? copy : null;
 }
 
 function diffBlocks(baseBlocks, curBlocks) {

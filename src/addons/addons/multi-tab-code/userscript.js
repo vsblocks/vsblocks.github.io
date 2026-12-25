@@ -36,6 +36,10 @@ export default async function ({ addon, console }) {
     const v = addon.settings.get(name);
     return v === undefined || v === null ? def : (v === true || v === 'true');
   };
+  const EXT = '.sbscript';
+  const label = tab => tab.name + EXT;
+  const cleanName = name => name.trim().replace(/(\.sbscript)+$/i, '').trim();
+  const markChanged = () => vm.runtime.emitProjectChanged();
   const tabById = id => tabs.find(t => t.id === id);
   const warn = (...args) => console.warn('[tabs]', ...args);
 
@@ -221,7 +225,7 @@ export default async function ({ addon, console }) {
     if (saved && Array.isArray(saved.tabs)) {
       for (const t of saved.tabs) {
         if (!t || typeof t.id !== 'string' || tabById(t.id)) continue;
-        tabs.push({ id: t.id, name: typeof t.name === 'string' && t.name ? t.name : '', view: parseView(t.view), element: null });
+        tabs.push({ id: t.id, name: typeof t.name === 'string' ? cleanName(t.name) : '', view: parseView(t.view), element: null });
       }
       if (saved.comments && typeof saved.comments === 'object') Object.assign(commentTabs, saved.comments);
     }
@@ -427,27 +431,10 @@ export default async function ({ addon, console }) {
   };
 
   const vmSaveJSON = vm.toJSON;
-  vm.toJSON = function (optTargetId, serializationOptions) {
+  vm.toJSON = function (...args) {
     captureView();
     try { persist(); } catch (err) { warn('persist', err); }
-    const json = vmSaveJSON.call(this, optTargetId, serializationOptions);
-    try {
-      const originals = vm.runtime.targets.filter(t => t.isOriginal && t.extensionStorage?.[KEY]);
-      if (!originals.length || typeof json !== 'string') return json;
-      const obj = JSON.parse(json);
-      const list = Array.isArray(obj.targets) ? obj.targets : [obj];
-      let changed = false;
-      for (const st of list) {
-        const t = originals.find(x => x.getName() === st.name);
-        if (!t) continue;
-        st.extensionStorage = { ...(st.extensionStorage || {}), [KEY]: t.extensionStorage[KEY] };
-        changed = true;
-      }
-      return changed ? JSON.stringify(obj) : json;
-    } catch (err) {
-      warn('could not save the tabs into the project', err);
-      return json;
-    }
+    return vmSaveJSON.apply(this, args);
   };
 
   const ogDuplicate = RenderedTarget.prototype.duplicate;
@@ -680,11 +667,15 @@ export default async function ({ addon, console }) {
     menu.textContent = '';
     const idx = tabs.findIndex(t => t.id === meta.id);
     if (idx === -1) return;
+    // the menu may be for a tab other than the open one
     const others = tabs.filter(t => t.id !== meta.id);
     const neighbour = tabs[idx + 1] || tabs[idx - 1];
     const count = scriptsOf(meta.id).length;
 
     menu.appendChild(menuItem('Rename', () => renameTab(meta)));
+    menu.appendChild(menuItem('Duplicate tab', () => duplicateTab(meta.id)));
+    menu.appendChild(menuItem(`Export ${label(meta)}`, () => exportTab(meta.id), { disabled: count === 0 }));
+    menu.appendChild(menuItem(`Import ${EXT} as new tab...`, importTab));
     menu.appendChild(menuSeparator());
     menu.appendChild(menuItem(
       'Delete tab (keep scripts)',
@@ -700,10 +691,14 @@ export default async function ({ addon, console }) {
       menu.appendChild(menuSeparator());
       menu.appendChild(menuHeader('Merge and delete, sending to'));
       for (const t of others) {
-        menu.appendChild(menuItem(t.name, () => removeTab(meta.id, 'merge', t.id)));
+        menu.appendChild(menuItem(label(t), () => removeTab(meta.id, 'merge', t.id)));
       }
     }
 
+    openMenu(x, y);
+  }
+
+  function openMenu(x, y) {
     menu.style.left = '0px';
     menu.style.top = '0px';
     menu.style.display = 'block';
@@ -744,12 +739,13 @@ export default async function ({ addon, console }) {
   }
 
   function renameTab(meta) {
-    const res = prompt(`New name for "${meta.name}"?`, meta.name);
-    const name = (res || '').trim();
+    const res = prompt(`New name for "${label(meta)}"? (${EXT} is added automatically)`, meta.name);
+    const name = cleanName(res || '');
     if (!name || name === meta.name) return;
     meta.name = name;
-    if (meta.element) meta.element.textContent = name;
+    if (meta.element) meta.element.textContent = label(meta);
     persist();
+    markChanged();
   }
 
   function moveTab(meta, index) {
@@ -786,7 +782,10 @@ export default async function ({ addon, console }) {
     reorderEndedAt = performance.now();
     if (p.meta.element) p.meta.element.classList.remove('reordering');
     tabWrapper.classList.remove('reordering');
-    if (tabs.indexOf(p.meta) !== p.startIndex) persist();
+    if (tabs.indexOf(p.meta) !== p.startIndex) {
+      persist();
+      markChanged();
+    }
   }
 
   document.addEventListener('mousemove', e => {
@@ -823,7 +822,7 @@ export default async function ({ addon, console }) {
     const tab = document.createElement('div');
     meta.element = tab;
     tab.classList.add('tab');
-    tab.textContent = meta.name;
+    tab.textContent = label(meta);
     tabOuter.onmousedown = e => {
       if (e.button !== 0 || tabs.length < 2) return;
       press = { meta, startX: e.clientX, startY: e.clientY, startIndex: tabs.indexOf(meta), active: false };
@@ -883,16 +882,18 @@ export default async function ({ addon, console }) {
     vm.emitWorkspaceUpdate();
   }
 
-  function addTab(select = true) {
-    if (!safeEnsure()) return;
+  function addTab(select = true, name = '') {
+    if (!safeEnsure()) return null;
     let n = tabs.length + 1;
     while (tabs.some(t => t.name === `Tab ${n}`)) n++;
-    const meta = { id: newTabId(), name: `Tab ${n}`, element: null };
+    const meta = { id: newTabId(), name: name || `Tab ${n}`, element: null };
     tabs.push(meta);
     createTabElement(meta);
     persist();
     computeScrollbar();
+    markChanged();
     if (select) selectTab(meta.id);
+    return meta;
   }
 
   function removeTab(id, mode = 'auto', destId = null) {
@@ -907,7 +908,7 @@ export default async function ({ addon, console }) {
     const scripts = scriptsOf(tab.id);
     const merge = mode === 'merge' ? true : mode === 'delete' ? false : flag('shouldDelete', true);
     if (!merge && scripts.length > 0 &&
-        !confirm(`Deleting the tab "${tab.name}" will DELETE ${scripts.length} script(s). Continue?`)) return;
+        !confirm(`Deleting the tab "${label(tab)}" will DELETE ${scripts.length} script(s). Continue?`)) return;
 
     const looseComments = Object.keys(tabTarget.comments).filter(cid => {
       const c = tabTarget.comments[cid];
@@ -918,7 +919,10 @@ export default async function ({ addon, console }) {
       for (const cid of looseComments) commentTabs[cid] = dest.id;
     } else {
       for (const s of scripts) tabTarget.blocks.deleteBlock(s);
-      for (const cid of looseComments) tabTarget.deleteComment?.(cid);
+      for (const cid of looseComments) delete tabTarget.comments[cid];
+      for (const [cid, c] of Object.entries(tabTarget.comments)) {
+        if (c.blockId && !tabTarget.blocks._blocks[c.blockId]) delete tabTarget.comments[cid];
+      }
     }
 
     tab.element?.parentElement?.remove();
@@ -927,12 +931,92 @@ export default async function ({ addon, console }) {
     if (wasSelected) selectedId = dest.id;
     updateTabClasses();
     persist();
+    markChanged();
     computeScrollbar();
     vm.runtime._scriptGlowsPreviousFrame = [];
     vm.emitWorkspaceUpdate();
   }
 
   addButton.onclick = () => addTab(true);
+
+  addButton.title = `New tab (right click to import a ${EXT} file)`;
+  addButton.oncontextmenu = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    menu.textContent = '';
+    menu.appendChild(menuItem('New tab', () => addTab(true)));
+    menu.appendChild(menuItem(`Import ${EXT} as new tab...`, importTab));
+    openMenu(e.clientX, e.clientY);
+  };
+
+  function uniqueTabName(base) {
+    let name = base;
+    for (let n = 2; tabs.some(t => t.name === name); n++) name = `${base} (${n})`;
+    return name;
+  }
+
+  function duplicateTab(id) {
+    if (!safeEnsure()) return;
+    const source = tabById(id);
+    if (!source) return;
+    const scripts = scriptsOf(id);
+    const copy = addTab(false, uniqueTabName(`${source.name} copy`));
+    let skipped = 0;
+    for (const top of scripts) {
+      // two definitions of the same custom block would break it
+      if (tabTarget.blocks.getBlock(top)?.opcode?.startsWith('procedures_definition')) {
+        skipped++;
+        continue;
+      }
+      copyScript(top, copy.id);
+    }
+    selectTab(copy.id);
+    if (skipped) alert(`${skipped} custom block definition(s) were not duplicated.`);
+  }
+
+  function exportTab(id) {
+    if (!safeEnsure()) return;
+    const meta = tabById(id);
+    if (!meta) return;
+    try {
+      const text = vm.exportSbscriptTab(tabTarget.id, id);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      link.download = `${meta.name.replace(/[\\/:*?"<>|]/g, '_')}${EXT}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch (err) {
+      warn('export', err);
+      alert(`Could not export: ${err.message}`);
+    }
+  }
+
+  function importTab() {
+    if (!safeEnsure()) return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = EXT;
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file || !safeEnsure()) return;
+      const target = tabTarget;
+      let added = null;
+      try {
+        const text = await file.text();
+        if (target !== tabTarget) return;
+        added = addTab(false, uniqueTabName(cleanName(file.name) || 'Imported'));
+        await vm.importSbscriptTab(target.id, text, added.id);
+        if (target === tabTarget) selectTab(added.id);
+      } catch (err) {
+        warn('import', err);
+        if (added && target === tabTarget && !scriptsOf(added.id).length) removeTab(added.id, 'merge');
+        alert(`Could not import: ${err.message || err}`);
+      }
+    };
+    input.click();
+  }
 
   function computeScrollbar() {
     scrollBar.hidden = true;
@@ -979,6 +1063,8 @@ export default async function ({ addon, console }) {
   document.addEventListener('keydown', e => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTyping(e) || (press && press.active)) return;
     if (!tabTarget || !tabs.length) return;
+    const mode = addon.tab.redux.state?.scratchGui?.mode;
+    if (!blockSpace.getClientRects().length || mode?.isFullScreen || mode?.isPlayerOnly) return;
     const idx = tabs.findIndex(t => t.id === selectedId);
     switch (e.key) {
     case '{':

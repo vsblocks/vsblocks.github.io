@@ -127,33 +127,53 @@ export class GitHubClient {
         });
     }
 
-    branches () {
-        return this.request(`/repos/${this.repo}/branches?per_page=100`);
+    // todas as branches (até 10 páginas de 100)
+    async branches () {
+        const all = [];
+        for (let page = 1; page <= 10; page++) {
+            const chunk = await this.request(`/repos/${this.repo}/branches?per_page=100&page=${page}`);
+            all.push(...chunk);
+            if (chunk.length < 100) break;
+        }
+        return all;
     }
 
     branchHead (branch) {
         return this.request(`/repos/${this.repo}/git/ref/heads/${encodeRef(branch)}`);
     }
 
-    commits (branch) {
-        return this.request(`/repos/${this.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=30`);
+    commits (branch, page = 1) {
+        return this.request(`/repos/${this.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=30&page=${page}`);
     }
 
-    // project.json de um commit, já convertido em objeto (usado para comparar os blocos)
-    async readBlobJson (sha) {
-        const buffer = await this.request(`/repos/${this.repo}/git/blobs/${sha}`, {raw: true});
-        return JSON.parse(new TextDecoder().decode(buffer));
-    }
-
-    async readProjectJson (commitSha, prefix) {
+    // sha da pasta do projeto em um commit (muda quando qualquer arquivo dentro dela muda), ou null
+    async projectDirSha (commitSha, prefix) {
         const commit = await this.getCommit(commitSha);
         const root = await this.tree(commit.tree.sha);
         const dir = root.tree.find(t => t.path === prefix && t.type === 'tree');
-        if (!dir) throw new Error(`Esse commit não tem a pasta "${prefix}/".`);
-        const inner = await this.tree(dir.sha);
-        const file = inner.tree.find(t => t.path === 'project.json');
-        if (!file) throw new Error(`Esse commit não tem ${prefix}/project.json.`);
-        return this.readBlobJson(file.sha);
+        return dir ? dir.sha : null;
+    }
+
+    async readBlobText (sha) {
+        const buffer = await this.request(`/repos/${this.repo}/git/blobs/${sha}`, {raw: true});
+        return new TextDecoder().decode(buffer);
+    }
+
+    /**
+     * project.json completo (com os .sbscript juntados), usado para comparar os blocos.
+     * @param {string} dirSha sha da pasta do projeto
+     * @param {Function} merge (projectJson, readFile) => Promise<object>
+     * @returns {Promise<object>} o projeto
+     */
+    async readProject (dirSha, merge) {
+        const tree = await this.request(`/repos/${this.repo}/git/trees/${dirSha}?recursive=1`);
+        const shas = new Map(tree.tree.filter(e => e.type === 'blob').map(e => [e.path, e.sha]));
+        if (!shas.has('project.json')) throw new Error('Esse commit não tem project.json.');
+        const json = JSON.parse(await this.readBlobText(shas.get('project.json')));
+        // baixa os scripts em paralelo antes de juntar
+        const scripts = Array.from(shas.keys()).filter(path => path.endsWith('.sbscript'));
+        const texts = new Map(await pool(scripts, 6, async path => [path, await this.readBlobText(shas.get(path))]));
+        return merge(json, path => (texts.has(path) ? texts.get(path) : null));
     }
 
     getCommit (sha) {
@@ -248,6 +268,37 @@ export class GitHubClient {
     }
 
     /**
+     * O que um commit mandaria agora: compara os arquivos locais com o topo da branch, sem enviar nada.
+     * @param {object} opts opções
+     * @param {string} opts.branch branch
+     * @param {Array<{path: string, bytes: Uint8Array}>} opts.files arquivos (caminho completo no repositório)
+     * @param {string} opts.prefix pasta que pertence ao projeto
+     * @returns {Promise<object>} {head, treeSha, changed, added, removed}
+     */
+    async compareFiles ({branch, files, prefix}) {
+        const head = (await this.branchHead(branch)).object.sha;
+        const headCommit = await this.getCommit(head);
+        const remote = await this.request(`/repos/${this.repo}/git/trees/${headCommit.tree.sha}?recursive=1`);
+        if (remote.truncated) throw new Error('O repositório é grande demais para comparar os arquivos pela API.');
+
+        const remoteShas = new Map();
+        remote.tree.forEach(e => {
+            if (e.type === 'blob' && e.path.startsWith(`${prefix}/`)) remoteShas.set(e.path, e.sha);
+        });
+
+        const localPaths = new Set(files.map(f => f.path));
+        const changed = [];
+        const added = new Set();
+        for (const file of files) {
+            const sha = await gitBlobSha(file.bytes);
+            if (!remoteShas.has(file.path)) added.add(file.path);
+            if (remoteShas.get(file.path) !== sha) changed.push(file);
+        }
+        const removed = Array.from(remoteShas.keys()).filter(path => !localPaths.has(path));
+        return {head, treeSha: headCommit.tree.sha, changed, added, removed};
+    }
+
+    /**
      * Cria um commit com vários arquivos de uma vez (blobs -> tree -> commit -> ref).
      * Só envia o que mudou e apaga, dentro de `prefix/`, o que não existe mais em `files`.
      * @param {object} opts opções
@@ -259,30 +310,13 @@ export class GitHubClient {
      * @returns {Promise<object>} {commit (null se nada mudou), uploaded, removed, unchanged}
      */
     async commitFiles ({branch, message, files, prefix, expectedHead}) {
-        const head = (await this.branchHead(branch)).object.sha;
+        const {head, treeSha, changed, removed} = await this.compareFiles({branch, files, prefix});
         if (expectedHead && expectedHead !== head) {
             const err = new Error('A branch mudou no GitHub desde a última atualização. ' +
                 'Atualize (e carregue a última versão, se quiser) antes de commitar.');
             err.status = 409;
             throw err;
         }
-
-        const headCommit = await this.request(`/repos/${this.repo}/git/commits/${head}`);
-        const remote = await this.request(`/repos/${this.repo}/git/trees/${headCommit.tree.sha}?recursive=1`);
-        if (remote.truncated) throw new Error('O repositório é grande demais para comparar os arquivos pela API.');
-
-        const remoteShas = new Map();
-        remote.tree.forEach(e => {
-            if (e.type === 'blob' && e.path.startsWith(`${prefix}/`)) remoteShas.set(e.path, e.sha);
-        });
-
-        const localPaths = new Set(files.map(f => f.path));
-        const changed = [];
-        for (const file of files) {
-            const sha = await gitBlobSha(file.bytes);
-            if (remoteShas.get(file.path) !== sha) changed.push(file);
-        }
-        const removed = Array.from(remoteShas.keys()).filter(path => !localPaths.has(path));
 
         if (!changed.length && !removed.length) {
             return {commit: null, uploaded: 0, removed: 0, unchanged: files.length};
@@ -299,7 +333,7 @@ export class GitHubClient {
 
         const newTree = await this.request(`/repos/${this.repo}/git/trees`, {
             method: 'POST',
-            body: {base_tree: headCommit.tree.sha, tree: entries}
+            body: {base_tree: treeSha, tree: entries}
         });
         const commit = await this.request(`/repos/${this.repo}/git/commits`, {
             method: 'POST',

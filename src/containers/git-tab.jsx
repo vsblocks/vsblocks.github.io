@@ -10,6 +10,7 @@ import {GitHubClient, gitBlobSha} from '../lib/github-api.js';
 import {OAUTH_WORKER_URL, PROJECT_DIR} from '../lib/github-config.js';
 import {packProject, unpackProject} from '../lib/project-files.js';
 import {normalizedProjectSha} from '../lib/project-hash.js';
+import {setFileHandle} from '../reducers/tw';
 
 import {
     activateTab,
@@ -81,6 +82,9 @@ class GitTab extends React.Component {
             'handleCompareReset',
             'handleBridgeEvent',
             'handleCreateBranch',
+            'handleShowChanges',
+            'handleMoreCommits',
+            'mergeScripts',
             'scheduleDirtyCheck',
             'checkDirty'
         ]);
@@ -100,6 +104,9 @@ class GitTab extends React.Component {
 
             branches: [],
             commits: [],
+            commitPage: 1,
+            hasMoreCommits: false,
+            changes: null, // files the next commit would touch
             headSha: '',
             dirty: null, // null = unknown, true = has uncommitted changes
 
@@ -115,7 +122,7 @@ class GitTab extends React.Component {
         };
 
         // sha of project.json at the top of the branch (undefined = not loaded yet, null = doesn't exist there)
-        this.remoteJsonSha = undefined;
+        this.remoteDirSha = undefined;
         // Hash (without positions) of the project right after loading/committing: the editor rewrites project.json
         // with small differences, so comparing against the text saved on GitHub gives false "changes".
         this.cleanSha = null;
@@ -185,8 +192,12 @@ class GitTab extends React.Component {
 
     // The open project, unpacked: project.json + images and sounds, all inside PROJECT_DIR/
     async getLocalFiles () {
-        const buffer = await this.props.vm.saveProjectSb3('arraybuffer');
+        const buffer = await this.props.vm.saveProjectSbscript('arraybuffer');
         return unpackProject(buffer);
+    }
+
+    mergeScripts (json, readFile) {
+        return this.props.vm.mergeSbscript(json, readFile);
     }
 
     scheduleDirtyCheck () {
@@ -195,7 +206,8 @@ class GitTab extends React.Component {
     }
 
     localJson () {
-        const raw = this.props.vm.toJSON();
+        // same IDs as the files sent to GitHub (not compressed)
+        const raw = this.props.vm.toJSON(null, {allowOptimization: false});
         return typeof raw === 'string' ? raw : JSON.stringify(raw);
     }
 
@@ -208,29 +220,27 @@ class GitTab extends React.Component {
     async markClean () {
         try {
             this.cleanSha = await this.localNorm();
-            this.cleanForRemote = this.remoteJsonSha;
+            this.cleanForRemote = this.remoteDirSha;
         } catch (e) {
             console.warn(e);
         }
     }
 
     async checkDirty () {
-        if (this.remoteJsonSha === undefined) return;
+        if (this.remoteDirSha === undefined) return;
         try {
             const local = await this.localNorm();
             // the clean reference is only valid while the top commit is the same as when it was taken
-            const cleanIsValid = this.cleanSha !== null && this.cleanForRemote === this.remoteJsonSha;
+            const cleanIsValid = this.cleanSha !== null && this.cleanForRemote === this.remoteDirSha;
             let dirty;
             if (cleanIsValid) {
                 dirty = local !== this.cleanSha;
-            } else if (this.remoteJsonSha === null) {
+            } else if (this.remoteDirSha === null) {
                 dirty = true; // the top commit doesn't even have a project.json
-            } else if (this.remoteNorm !== undefined) {
-                dirty = local !== this.remoteNorm;
+            } else if (this.remoteNorm === undefined) {
+                dirty = null; // couldn't download the commit's project: unknown
             } else {
-                // couldn't download the commit's project.json: compare the text, which is less precise
-                const raw = await gitBlobSha(new TextEncoder().encode(this.localJson()));
-                dirty = raw !== this.remoteJsonSha;
+                dirty = local !== this.remoteNorm;
             }
             if (!this.unmounted) this.setState({dirty});
         } catch (e) {
@@ -238,12 +248,12 @@ class GitTab extends React.Component {
         }
     }
 
-    // project.json at the top of the branch, cached by blob hash (only downloads when the top commit changes)
+    // project at the top of the branch, cached by folder hash (only downloads when the top commit changes)
     async remoteProject (gh, remote) {
         if (this.remoteCache && this.remoteCache.sha === remote.sha) return this.remoteCache;
         const published = getBridge().baseline;
         const reusable = published && published.sha === remote.sha && published.repo === gh.repo;
-        const json = reusable ? published.json : await gh.readBlobJson(remote.sha);
+        const json = reusable ? published.json : await gh.readProject(remote.sha, this.mergeScripts);
         this.remoteCache = {sha: remote.sha, json, norm: await normalizedProjectSha(json)};
         return this.remoteCache;
     }
@@ -262,9 +272,10 @@ class GitTab extends React.Component {
                 let remote = null;
                 if (dir) {
                     const inner = await gh.tree(dir.sha);
-                    remote = inner.tree.find(t => t.path === 'project.json') || null;
+                    // the folder hash changes when any file changes, including the .sbscript ones
+                    if (inner.tree.some(t => t.path === 'project.json')) remote = {sha: dir.sha};
                 }
-                this.remoteJsonSha = remote ? remote.sha : null;
+                this.remoteDirSha = remote ? remote.sha : null;
                 try {
                     this.remoteNorm = remote ? (await this.remoteProject(gh, remote)).norm : null;
                 } catch (e) {
@@ -280,6 +291,9 @@ class GitTab extends React.Component {
                 this.setState({
                     branches: branches.map(b => b.name),
                     commits: list,
+                    commitPage: 1,
+                    hasMoreCommits: commits.length === 30,
+                    changes: null,
                     headSha: head.object.sha
                 });
                 break;
@@ -324,10 +338,10 @@ class GitTab extends React.Component {
         const gh = new GitHubClient(token, repo);
         const target = branch || (await gh.repoInfo()).default_branch;
         saveConfig({token, repo, branch: target});
-        this.remoteJsonSha = undefined;
+        this.remoteDirSha = undefined;
         this.compareSha = '';
         this.cleanSha = null;
-        this.setState({repo, branch: target, branches: [], commits: [], headSha: '', dirty: null, compareSha: ''});
+        this.setState({repo, branch: target, branches: [], commits: [], headSha: '', dirty: null, compareSha: '', changes: null});
         try {
             await this.loadRemote(gh, target, retries);
         } catch (e) {
@@ -441,7 +455,7 @@ class GitTab extends React.Component {
 
     handleDisconnect () {
         saveConfig(EMPTY_CONFIG);
-        this.remoteJsonSha = undefined;
+        this.remoteDirSha = undefined;
         this.cleanSha = null;
         this.compareSha = '';
         publishBaseline(null);
@@ -472,7 +486,7 @@ class GitTab extends React.Component {
 
     handleChangeRepo () {
         saveConfig({token: this.state.token, repo: '', branch: ''});
-        this.remoteJsonSha = undefined;
+        this.remoteDirSha = undefined;
         this.compareSha = '';
         publishBaseline(null);
         this.setState({
@@ -565,30 +579,38 @@ class GitTab extends React.Component {
                 sha: result.commit.sha,
                 commit: {message: result.commit.message, author: result.commit.author}
             };
-            const projectJson = files.find(f => f.path === `${PROJECT_DIR}/project.json`);
-            this.remoteJsonSha = projectJson ? await gitBlobSha(projectJson.bytes) : this.remoteJsonSha;
-            await this.markClean();
+            // what was committed, put back together: it is the new "clean" state
+            // (not the open project, which may have been edited during the upload)
+            const texts = new Map(files
+                .filter(f => f.path.endsWith('.json') || f.path.endsWith('.sbscript'))
+                .map(f => [f.path.slice(PROJECT_DIR.length + 1), new TextDecoder().decode(f.bytes)]));
+            const json = await this.mergeScripts(
+                JSON.parse(texts.get('project.json')),
+                path => (texts.has(path) ? texts.get(path) : null)
+            );
+            const sha = await gh.projectDirSha(result.commit.sha, PROJECT_DIR);
+            const norm = await normalizedProjectSha(json);
+            this.remoteDirSha = sha;
+            this.remoteNorm = norm;
+            this.cleanSha = norm;
+            this.cleanForRemote = sha;
+            this.remoteCache = {sha, json, norm};
             this.setState(prev => ({
                 commitMessage: '',
                 headSha: newCommit.sha,
                 commits: [newCommit].concat(prev.commits),
+                changes: null,
                 info: `Commit ${newCommit.sha.slice(0, 7)} sent to ${branch}: ` +
                     `${result.uploaded} new or changed file(s)${removedText}.`
             }));
             // the commit that just went out becomes the reference: the "unsaved" highlights disappear
-            if (projectJson) {
-                try {
-                    publishBaseline({
-                        json: JSON.parse(this.localJson()),
-                        sha: this.remoteJsonSha,
-                        branch,
-                        repo: gh.repo,
-                        label: `${newCommit.sha.slice(0, 7)} · ${branch}`
-                    });
-                } catch (e) {
-                    console.warn(e);
-                }
-            }
+            publishBaseline({
+                json,
+                sha,
+                branch,
+                repo: gh.repo,
+                label: `${newCommit.sha.slice(0, 7)} · ${branch}`
+            });
             this.compareSha = '';
             this.setState({compareSha: ''});
             await this.checkDirty();
@@ -596,17 +618,18 @@ class GitTab extends React.Component {
     }
 
     async loadProjectAt (sha, label) {
+        const isTop = sha === this.state.headSha;
         const files = await this.client().readProjectFiles(sha, PROJECT_DIR, (done, total) => {
             this.setState({busy: `Downloading files ${done}/${total}…`});
         });
         const buffer = await packProject(files);
         await this.props.vm.loadProject(buffer);
+        // otherwise Ctrl+S would overwrite the previously opened file with this version
+        this.props.onClearFileHandle();
 
-        // If what was just loaded is the same project.json as the top commit, there is no change at all:
-        // keep the current serialization as the reference (the editor rewrites the JSON on load, so comparing
-        // with the text on GitHub would point out differences that don't exist).
-        const loadedJson = files.find(f => f.path === 'project.json');
-        const sameAsTop = !!loadedJson && (await gitBlobSha(loadedJson.bytes)) === this.remoteJsonSha;
+        // If what was just loaded is the top commit, there is no change at all: keep the current
+        // serialization as the reference (the editor adjusts some things on load).
+        const sameAsTop = isTop;
         if (sameAsTop) {
             await wait(700); // let the editor finish adjusting the freshly loaded project
             await this.markClean();
@@ -614,7 +637,7 @@ class GitTab extends React.Component {
                 try {
                     publishBaseline({
                         json: JSON.parse(this.localJson()),
-                        sha: this.remoteJsonSha,
+                        sha: this.remoteDirSha,
                         branch: this.state.branch,
                         repo: this.state.repo,
                         label: `${this.state.headSha.slice(0, 7)} · ${this.state.branch}`
@@ -659,7 +682,10 @@ class GitTab extends React.Component {
     // "Compare": the addon starts highlighting what changed in the open project relative to this commit
     handleCompare (sha) {
         return this.run('Loading the commit to compare…', async () => {
-            const json = await this.client().readProjectJson(sha, PROJECT_DIR);
+            const gh = this.client();
+            const dirSha = await gh.projectDirSha(sha, PROJECT_DIR);
+            if (!dirSha) throw new Error(`Esse commit não tem a pasta "${PROJECT_DIR}/".`);
+            const json = await gh.readProject(dirSha, this.mergeScripts);
             this.compareSha = sha;
             publishBaseline({
                 json,
@@ -681,6 +707,34 @@ class GitTab extends React.Component {
         this.setState({compareSha: ''});
         getBridge().baseline = null; // forces syncBaseline to hand over the latest commit again
         return this.run('Going back to the latest commit…', () => this.loadRemote(this.client(), this.state.branch));
+    }
+
+    // Lists what the next commit would send, without sending anything
+    handleShowChanges () {
+        return this.run('Comparing files…', async () => {
+            const files = await this.getLocalFiles();
+            const {changed, added, removed} = await this.client().compareFiles({
+                branch: this.state.branch,
+                files,
+                prefix: PROJECT_DIR
+            });
+            const changes = changed
+                .map(f => ({path: f.path, status: added.has(f.path) ? 'new' : 'changed'}))
+                .concat(removed.map(path => ({path, status: 'removed'})));
+            this.setState({changes});
+        });
+    }
+
+    handleMoreCommits () {
+        return this.run('Loading older commits…', async () => {
+            const page = this.state.commitPage + 1;
+            const older = await this.client().commits(this.state.branch, page);
+            this.setState(prev => ({
+                commits: prev.commits.concat(older.filter(c => !prev.commits.some(p => p.sha === c.sha))),
+                commitPage: page,
+                hasMoreCommits: older.length === 30
+            }));
+        });
     }
 
     applySuggestedMessage (text) {
@@ -731,6 +785,10 @@ class GitTab extends React.Component {
                 newRepoPrivate={this.state.newRepoPrivate}
                 branches={this.state.branches}
                 commits={this.state.commits}
+                hasMoreCommits={this.state.hasMoreCommits}
+                changes={this.state.changes}
+                onShowChanges={this.handleShowChanges}
+                onMoreCommits={this.handleMoreCommits}
                 headSha={this.state.headSha}
                 dirty={this.state.dirty}
                 commitMessage={this.state.commitMessage}
@@ -772,7 +830,8 @@ const mapStateToProps = state => ({
 });
 
 const mapDispatchToProps = dispatch => ({
-    onActivateGitTab: () => dispatch(activateTab(GIT_TAB_INDEX))
+    onActivateGitTab: () => dispatch(activateTab(GIT_TAB_INDEX)),
+    onClearFileHandle: () => dispatch(setFileHandle(null))
 });
 
 export default errorBoundaryHOC('Git Tab')(

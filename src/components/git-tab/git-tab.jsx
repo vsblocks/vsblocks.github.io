@@ -280,7 +280,7 @@ const RepoPanel = props => {
         user, repo, branch, branches, commits, headSha, dirty, commitMessage, newBranch, busy,
         diffSummary, compareSha,
         onField, onDisconnect, onChangeRepo, onRefresh, onChangeBranch, onCommit, onLoadVersion, onLoadLatest, onCreateBranch,
-        onCompare, onCompareReset
+        onCompare, onCompareReset, changes, hasMoreCommits, onShowChanges, onMoreCommits
     } = props;
     const disabled = !!busy;
 
@@ -295,7 +295,12 @@ const RepoPanel = props => {
                 <div className={styles.row}>
                     <div className={styles.grow}>
                         <div className={styles.muted}>{'Repository'}</div>
-                        <div className={styles.repoTitle}>{repo}</div>
+                        <a
+                            className={styles.repoTitle}
+                            href={`https://github.com/${repo}/tree/${branch}`}
+                            rel="noopener noreferrer"
+                            target="_blank"
+                        >{repo}</a>
                     </div>
                     <button
                         className={styles.buttonSecondary}
@@ -367,6 +372,12 @@ const RepoPanel = props => {
                     rows={3}
                     value={commitMessage}
                     onChange={e => onField('commitMessage', e.target.value)}
+                    onKeyDown={e => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !disabled && commitMessage.trim()) {
+                            e.preventDefault();
+                            onCommit();
+                        }
+                    }}
                 />
                 <button
                     className={styles.buttonPrimary}
@@ -375,8 +386,30 @@ const RepoPanel = props => {
                 >
                     {`Commit to ${branch}`}
                 </button>
+                <button
+                    className={styles.buttonSecondary}
+                    disabled={disabled}
+                    onClick={onShowChanges}
+                >
+                    {'Show changed files'}
+                </button>
+                {changes && !changes.length ? (
+                    <p className={styles.muted}>{'No file would change.'}</p>
+                ) : null}
+                {changes && changes.length ? (
+                    <ul className={styles.commits}>
+                        {changes.map(c => (
+                            <li
+                                className={styles.muted}
+                                key={c.path}
+                            >
+                                <strong>{c.status}</strong>{' '}<code>{c.path}</code>
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
                 <p className={styles.muted}>
-                    {'Sends the unpacked project, in the project/ folder: project.json and the loose images and sounds. Only what changed is sent.'}
+                    {'Sends the unpacked project, in the project/ folder: project.json, one .sbscript file per sprite tab (project/scripts/), and the images and sounds. Only what changed is sent. Ctrl+Enter commits.'}
                 </p>
                 {diffSummary ? (
                     <p className={styles.muted}>
@@ -419,7 +452,13 @@ const RepoPanel = props => {
                             <div className={styles.grow}>
                                 <div className={styles.commitMessage}>{firstLine(c.commit.message)}</div>
                                 <div className={styles.muted}>
-                                    <code>{c.sha.slice(0, 7)}</code>
+                                    <a
+                                        href={`https://github.com/${repo}/commit/${c.sha}`}
+                                        rel="noopener noreferrer"
+                                        target="_blank"
+                                    >
+                                        <code>{c.sha.slice(0, 7)}</code>
+                                    </a>
                                     {' · '}{c.commit.author.name}
                                     {' · '}{formatDate(c.commit.author.date)}
                                 </div>
@@ -444,6 +483,15 @@ const RepoPanel = props => {
                         </li>
                     ))}
                 </ul>
+                {hasMoreCommits ? (
+                    <button
+                        className={styles.buttonSecondary}
+                        disabled={disabled}
+                        onClick={onMoreCommits}
+                    >
+                        {'Load older commits'}
+                    </button>
+                ) : null}
             </section>
         </React.Fragment>
     );
@@ -476,7 +524,11 @@ RepoPanel.propTypes = {
         label: PropTypes.string
     }),
     onCompare: PropTypes.func,
-    onCompareReset: PropTypes.func
+    onCompareReset: PropTypes.func,
+    changes: PropTypes.arrayOf(PropTypes.shape({path: PropTypes.string, status: PropTypes.string})),
+    hasMoreCommits: PropTypes.bool,
+    onShowChanges: PropTypes.func,
+    onMoreCommits: PropTypes.func
 };
 
 const GitTabComponent = props => {

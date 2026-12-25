@@ -674,6 +674,11 @@ class MenuBar extends React.Component {
                                                         )}
                                                     </MenuItem>
                                                 )}
+                                                {/* separate .sbscript files; the two items above save a normal .pmp */}
+                                                <MenuItem onClick={this.getSaveToComputerHandler(extended.saveWithSbscript)}>
+                                                    {String(this.props.locale).startsWith('pt') ?
+                                                        'Salvar com .sbscript...' : 'Save with .sbscript...'}
+                                                </MenuItem>
                                             </React.Fragment>
                                         )}</SB3Downloader>
                                     </MenuSection>

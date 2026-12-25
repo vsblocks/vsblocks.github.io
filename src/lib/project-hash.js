@@ -26,11 +26,68 @@ const stripBlock = block => {
     return block && typeof block === 'object' ? withoutXY(block) : block;
 };
 
-export const stripPositions = project => Object.assign({}, project, {
-    targets: (project.targets || []).map(target => Object.assign(withoutXY(target), {
-        blocks: mapValues(target.blocks, stripBlock),
+// As abas guardam onde a tela estava e qual estava aberta: isso não é mudança no projeto.
+// Com uma aba só (ou nenhuma), os dados de aba também não contam.
+const VARIABLE_FIELDS = ['VARIABLE', 'LIST', 'BROADCAST_OPTION'];
+
+// o editor regera os IDs dos campos de menu e a marca de aba dos blocos internos ao redesenhar
+const cleanBlock = (block, manyTabs) => {
+    if (!block || Array.isArray(block)) return block;
+    const result = Object.assign({}, block);
+    if (block.fields) {
+        result.fields = Object.assign({}, block.fields);
+        Object.keys(result.fields).forEach(name => {
+            const field = result.fields[name];
+            if (Array.isArray(field) && field.length === 2 && !VARIABLE_FIELDS.includes(name)) {
+                result.fields[name] = [field[0]];
+            }
+        });
+    }
+    if (block.mutation) {
+        const mutation = Object.assign({}, block.mutation);
+        delete mutation.tabList;
+        // stripPositions já tirou x/y; topLevel continua no bloco
+        if (!manyTabs || !block.topLevel) delete mutation.tabId;
+        result.mutation = mutation;
+        const empty = Object.keys(mutation).every(k => k === 'tagName' || k === 'children') &&
+            !(mutation.children && mutation.children.length);
+        if (empty) delete result.mutation;
+    }
+    return result;
+};
+
+const normalizeTarget = target => {
+    const storage = target.extensionStorage && target.extensionStorage.codeEditorTabbing;
+    const tabs = (storage && storage.tabs) || [];
+    const many = tabs.length > 1;
+    const blocks = {};
+    const loose = {};
+    Object.keys(target.blocks || {}).forEach(id => {
+        const block = cleanBlock(stripBlock(target.blocks[id]), many);
+        if (Array.isArray(block)) {
+            const content = JSON.stringify(block);
+            loose[content] = (loose[content] || 0) + 1;
+            blocks[`loose ${content} ${loose[content]}`] = block;
+        } else {
+            blocks[id] = block;
+        }
+    });
+    const result = Object.assign(withoutXY(target), {
+        blocks,
         comments: mapValues(target.comments, withoutXY)
-    })),
+    });
+    delete result.extensionStorage;
+    if (many) {
+        result.tabs = {
+            list: tabs.map(t => [t.id, t.name]),
+            comments: storage.comments || {}
+        };
+    }
+    return result;
+};
+
+export const stripPositions = project => Object.assign({}, project, {
+    targets: (project.targets || []).map(normalizeTarget),
     monitors: (project.monitors || []).map(withoutXY)
 });
 

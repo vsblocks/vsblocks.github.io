@@ -67,6 +67,7 @@ class SB3Downloader extends React.Component {
         super(props);
         bindAll(this, [
             'downloadProject',
+            'saveWithSbscript',
             'saveAsNew',
             'saveToLastFile',
             'saveToLastFileOrNew',
@@ -91,7 +92,34 @@ class SB3Downloader extends React.Component {
         this.props.saveProjectSb3().then(content => {
             this.finishedSaving();
             downloadBlob(this.props.projectFilename, content);
-        });
+        })
+            .catch(e => this.handleSaveError(e));
+    }
+    // A one-off export: it deliberately doesn't remember the file, so that Ctrl+S and
+    // "Save as" keep writing normal .pmp files.
+    async saveWithSbscript () {
+        if (!this.props.canSaveProject) {
+            return;
+        }
+        const filename = this.props.projectFilename.replace(/\.pmp$/, ' (sbscript).pmp');
+        try {
+            let handle = null;
+            if (FileSystemAPI.available()) {
+                handle = await FileSystemAPI.showSaveFilePicker(filename);
+            }
+            this.startedSaving();
+            const content = await this.props.saveProjectSbscript();
+            if (handle) {
+                const writable = await handle.createWritable();
+                await writable.write(content);
+                await writable.close();
+            } else {
+                downloadBlob(filename, content);
+            }
+            this.finishedSaving();
+        } catch (e) {
+            this.handleSaveError(e);
+        }
     }
     async saveAsNew () {
         if (!this.props.canSaveProject) {
@@ -118,7 +146,7 @@ class SB3Downloader extends React.Component {
 
             this.startedSaving();
             const jsZip = this.props.saveProjectZip(true);
-            this.extractJSZipToHandle(jsZip, handle);
+            await this.extractJSZipToHandle(jsZip, handle);
             this.finishedSaving();
 
             const title = handle.name;
@@ -293,10 +321,12 @@ class SB3Downloader extends React.Component {
                 saveToLastFile: this.saveToLastFile,
                 saveToLastFileOrNew: this.saveToLastFileOrNew,
                 smartSave: this.saveToLastFileOrNew,
-                saveAsFolder: this.saveAsFolder
+                saveAsFolder: this.saveAsFolder,
+                saveWithSbscript: this.saveWithSbscript
             } : {
                 available: false,
-                smartSave: this.downloadProject
+                smartSave: this.downloadProject,
+                saveWithSbscript: this.saveWithSbscript
             }
         );
     }
@@ -319,6 +349,7 @@ SB3Downloader.propTypes = {
     onSaveFinished: PropTypes.func,
     projectFilename: PropTypes.string,
     saveProjectSb3: PropTypes.func,
+    saveProjectSbscript: PropTypes.func,
     saveProjectSb3Stream: PropTypes.func,
     saveProjectZip: PropTypes.func,
     canSaveProject: PropTypes.bool,
@@ -336,6 +367,7 @@ SB3Downloader.defaultProps = {
 const mapStateToProps = state => ({
     fileHandle: state.scratchGui.tw.fileHandle,
     saveProjectSb3: state.scratchGui.vm.saveProjectSb3.bind(state.scratchGui.vm),
+    saveProjectSbscript: state.scratchGui.vm.saveProjectSbscript.bind(state.scratchGui.vm),
     saveProjectSb3Stream: state.scratchGui.vm.saveProjectSb3Stream.bind(state.scratchGui.vm),
     // TODO: Is there a good reason to keep saveProjectZip private now that we use JSZip?
     saveProjectZip: state.scratchGui.vm._saveProjectZip.bind(state.scratchGui.vm),
