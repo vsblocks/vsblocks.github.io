@@ -1,0 +1,157 @@
+body[data-vs-text-code] {
+    --tc-mix: black;
+    --tc-strength: 68%;
+    --tc-fg: #1f2328;
+    --tc-punct: #6e7781;
+    --tc-string: #a31515;
+    --tc-number: #09763f;
+    --tc-keyword: #8a1fb5;
+    --tc-function: #795e26;
+    --tc-variable: #0b5394;
+}
+body[theme="dark"][data-vs-text-code] {
+    --tc-mix: white;
+    --tc-strength: 62%;
+    --tc-fg: #d4d4d4;
+    --tc-punct: #8b949e;
+    --tc-string: #ce9178;
+    --tc-number: #b5cea8;
+    --tc-keyword: #c586c0;
+    --tc-function: #dcdcaa;
+    --tc-variable: #9cdcfe;
+}
+body[data-vs-text-code="python"] {
+    --tc-string: #067d17;
+    --tc-number: #1750eb;
+    --tc-keyword: #0033b3;
+    --tc-function: #00627a;
+    --tc-variable: #871094;
+}
+body[theme="dark"][data-vs-text-code="python"] {
+    --tc-string: #8fb573;
+    --tc-number: #79a9d1;
+    --tc-keyword: #e08a45;
+    --tc-function: #ffc66d;
+    --tc-variable: #b9a0d0;
+}
+
+/* Outlines stay in the DOM (they receive the mouse) but are not painted. */
+body[data-vs-text-code] g[data-shapes] > .blocklyPath {
+    fill-opacity: 0 !important;
+    stroke: transparent !important;
+    transition: fill-opacity 0.08s;
+}
+/* Nested expressions get a soft tint so it is clear what can be pulled out. */
+body[data-vs-text-code] g[data-shapes][data-shapes~="reporter"] > .blocklyPath {
+    fill-opacity: 0.1 !important;
+}
+body[data-vs-text-code] g[data-shapes] > .blocklyPath:hover {
+    fill-opacity: 0.13 !important;
+}
+body[data-vs-text-code] .blocklySelected > .blocklyPath {
+    fill-opacity: 0.17 !important;
+    stroke: var(--tc) !important;
+    stroke-opacity: 0.55;
+}
+body[data-vs-text-code] .blocklyDragging > .blocklyPath {
+    fill-opacity: 0.2 !important;
+}
+body[data-vs-text-code] .blocklyInsertionMarker > .blocklyPath,
+body[data-vs-text-code] .blocklyReplaceable > .blocklyPath {
+    fill-opacity: 0.45 !important;
+}
+body[data-vs-text-code] g[data-shapes] > path.blocklyPath[data-argument-type] {
+    fill: var(--tc) !important;
+    fill-opacity: 0.22 !important;
+    stroke: var(--tc) !important;
+    stroke-dasharray: 3 2;
+}
+
+body[data-vs-text-code] g[data-shapes] .blocklyText,
+body[data-vs-text-code] .vs-tc-punct,
+body[data-vs-text-code] .blocklyHtmlInput {
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, Menlo, "DejaVu Sans Mono", monospace !important;
+    font-size: 11pt !important;
+    font-weight: 400 !important;
+}
+body[data-vs-text-code] g[data-shapes] > .blocklyText,
+body[data-vs-text-code] g[data-shapes] > g:not([data-shapes]) > .blocklyText {
+    fill: color-mix(in srgb, var(--tc) var(--tc-strength), var(--tc-mix)) !important;
+}
+body[data-vs-text-code] g[data-shapes][data-shapes~="hat"] > .blocklyText,
+body[data-vs-text-code] g[data-shapes][data-shapes~="hat"] > g:not([data-shapes]) > .blocklyText {
+    font-weight: 700 !important;
+}
+
+/* JavaScript and Python color by role, like a code editor theme. */
+body[data-vs-text-code="javascript"] g[data-shapes] > .blocklyText,
+body[data-vs-text-code="javascript"] g[data-shapes] > g:not([data-shapes]) > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes] > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes] > g:not([data-shapes]) > .blocklyText {
+    fill: var(--tc-function) !important;
+}
+body[data-vs-text-code="javascript"] g[data-shapes]:is([data-category="control"], [data-category="events"]) > .blocklyText,
+body[data-vs-text-code="javascript"] g[data-shapes]:is([data-category="control"], [data-category="events"]) > g:not([data-shapes]) > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes]:is([data-category="control"], [data-category="events"]) > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes]:is([data-category="control"], [data-category="events"]) > g:not([data-shapes]) > .blocklyText {
+    fill: var(--tc-keyword) !important;
+}
+body[data-vs-text-code="javascript"] g[data-shapes]:is([data-category="data"], [data-category="data-lists"]) > .blocklyText,
+body[data-vs-text-code="javascript"] g[data-shapes]:is([data-category="data"], [data-category="data-lists"]) > g:not([data-shapes]) > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes]:is([data-category="data"], [data-category="data-lists"]) > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes]:is([data-category="data"], [data-category="data-lists"]) > g:not([data-shapes]) > .blocklyText {
+    fill: var(--tc-variable) !important;
+}
+body[data-vs-text-code="javascript"] g[data-shapes][data-category="operators"] > .blocklyText,
+body[data-vs-text-code="javascript"] g[data-shapes][data-category="operators"] > g:not([data-shapes]) > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes][data-category="operators"] > .blocklyText,
+body[data-vs-text-code="python"] g[data-shapes][data-category="operators"] > g:not([data-shapes]) > .blocklyText {
+    fill: var(--tc-fg) !important;
+}
+
+/* Typed-in values. */
+body[data-vs-text-code] g[data-shapes][data-tc-literal="string"] > .blocklyText,
+body[data-vs-text-code] g[data-shapes][data-tc-literal="string"] > g:not([data-shapes]) > .blocklyText {
+    fill: var(--tc-string) !important;
+}
+body[data-vs-text-code] g[data-shapes][data-tc-literal="number"] > .blocklyText,
+body[data-vs-text-code] g[data-shapes][data-tc-literal="number"] > g:not([data-shapes]) > .blocklyText {
+    fill: var(--tc-number) !important;
+}
+body[data-vs-text-code] g[data-shapes][data-tc-literal] > .blocklyPath {
+    fill: var(--tc-punct) !important;
+    fill-opacity: 0.12 !important;
+}
+/* Inline dropdowns and fields that are not their own block. */
+body[data-vs-text-code] g[data-shapes] .blocklyEditableText > rect {
+    fill: var(--tc) !important;
+    fill-opacity: 0.12;
+    stroke: none !important;
+}
+body[data-vs-text-code] g[data-shapes] image[*|href*="dropdown-arrow"] {
+    filter: brightness(0) invert(0.55);
+}
+
+body[data-vs-text-code] .vs-tc-deco {
+    pointer-events: none;
+}
+body[data-vs-text-code] .vs-tc-punct {
+    fill: var(--tc-punct);
+    dominant-baseline: central;
+}
+body[data-vs-text-code] .vs-tc-guide {
+    stroke: var(--tc);
+    stroke-opacity: 0.35;
+    stroke-width: 1;
+}
+
+/* A running script: the default yellow glow would swallow the letters. */
+body[data-vs-text-code] .blocklyDraggable[filter] {
+    filter: none !important;
+}
+body[data-vs-text-code] .blocklyDraggable[filter] path.blocklyPath.blocklyBlockBackground {
+    fill: #e2b100 !important;
+    fill-opacity: 0.16 !important;
+    stroke: #e2b100 !important;
+    stroke-opacity: 0.8;
+}
