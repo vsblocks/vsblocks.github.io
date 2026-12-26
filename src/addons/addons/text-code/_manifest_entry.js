@@ -2,7 +2,7 @@ const manifest = {
   "editorOnly": true,
   "noTranslations": true,
   "name": "Text Code",
-  "description": "Shows scripts as written code instead of colored blocks. They are still blocks: drag, snap and edit them as usual.",
+  "description": "Write scripts as code in a text editor, or click palette blocks to write them. Lines move up and down.",
   "tags": ["theme", "new"],
   "credits": [{ "name": "VSBlocks" }],
   "userscripts": [{ "url": "userscript.js" }],
@@ -13,9 +13,8 @@ const manifest = {
       "name": "Code style",
       "id": "style",
       "type": "select",
-      "default": "editor",
+      "default": "javascript",
       "potentialValues": [
-        { "id": "editor", "name": "Editor (colored text)" },
         { "id": "javascript", "name": "JavaScript ({ } ;)" },
         { "id": "python", "name": "Python (: and indentation)" }
       ]
