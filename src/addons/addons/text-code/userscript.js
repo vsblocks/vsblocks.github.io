@@ -76,7 +76,7 @@ export default async function ({addon}) {
         if (!pending || addon.self.disabled || contextKey() !== context) return;
         const source = editor.getText();
         try {
-            const env = {kept, procedure: proccode => bridge.procedure(workspace(), proccode), newId: bridge.newId,
+            const env = {kept, procedure: proccode => bridge.procedure(workspace(), proccode), newId: bridge.newId, replaced: [],
                 procedures: bridge.procedures(workspace()), ...bridge.names(workspace())};
             const trees = parse(source, bridge.specs(), mode(), env);
             const names = bridge.names(workspace());
@@ -91,6 +91,7 @@ export default async function ({addon}) {
             kept = now.kept;
             // The text stays as typed, so keep(n) must still mean the same block.
             if (source.includes('keep(')) editor.setText(now.text);
+            else if (env.replaced.length) editor.replace(env.replaced);
             editor.setError(null);
         } catch (error) {
             editor.setError(describe(error), error.line);

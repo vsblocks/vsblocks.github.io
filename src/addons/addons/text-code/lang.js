@@ -418,6 +418,11 @@ export const tokenize = (source, mode, known = [], blocks = []) => {
             if (long) {
                 push('name', long, line);
                 i += long.length;
+            } else if (/^(true|false|True|False)(?![\p{L}\p{N}_])/u.test(text.slice(i)) && !long) {
+                // Where it was written, so the editor can swap it for the block.
+                const word = /^[A-Za-z]+/.exec(text.slice(i))[0];
+                tokens.push({type: 'name', value: word, line, column: i});
+                i += word.length;
             } else if (/\s/.test(c)) {
                 i++;
             } else if (python ? c === '#' : text.startsWith('//', i)) {
@@ -558,9 +563,9 @@ export const parse = (source, specs, mode, env) => {
             at++;
             return {literal: token.value};
         }
-        if (token.type === 'name' && (token.value === 'true' || token.value === 'false') && alone) {
+        if (isTruth(token) && alone) {
             at++;
-            return {literal: token.value};
+            return {literal: token.value.toLowerCase(), tick: token};
         }
         if (token.type === '-' && next.type === 'number') {
             at += 2;
@@ -580,7 +585,22 @@ export const parse = (source, specs, mode, env) => {
         return fail('value');
     };
 
-    const setInput = (target, name, arg) => {
+    const isTruth = token => token.column !== undefined;
+
+    // A bare true or false in a place that takes a block is the operator block.
+    const truth = arg => {
+        if (!arg.tick) return arg;
+        const which = arg.literal === 'true' ? 'trueBoolean' : 'falseBoolean';
+        if (!specs[`operator_${which}`]) return arg;
+        if (env.replaced) {
+            const {line, column, value} = arg.tick;
+            env.replaced.push({line, column, length: value.length, text: `operator.${which}()`});
+        }
+        return {block: node(`operator_${which}`)};
+    };
+
+    const setInput = (target, name, written) => {
+        const arg = truth(written);
         const boolean = specs[target.type].boolean && specs[target.type].boolean.includes(name);
         if (arg.block) {
             target.values[name] = {shadow: boolean ? null : shadowFor(target.type, name, null), block: arg.block};
@@ -661,7 +681,8 @@ export const parse = (source, specs, mode, env) => {
         const kinds = proccode.match(/%[sbn]/g) || [];
         if (args.length > ids.length) fail('arguments', proccode);
         ids.forEach((id, index) => {
-            const arg = args[index] || {empty: true};
+            const arg = truth(args[index] || {empty: true});
+            if (kinds[index] === '%b' && !arg.block && !arg.empty) fail('boolean');
             if (arg.block) {
                 result.values[id] = {
                     shadow: kinds[index] === '%b' ? null : {...node('text'), fields: {TEXT: {value: ''}}},
@@ -693,7 +714,7 @@ export const parse = (source, specs, mode, env) => {
                 menus += code;
                 expect(',');
             }
-            const arg = argument();
+            const arg = truth(argument());
             count++;
             const name = `${prefix}${count}`;
             const tick = prefix === 'BOOL';
@@ -782,6 +803,7 @@ export const parse = (source, specs, mode, env) => {
         at++;
         let name = token.value;
         if (name === '_') return {empty: true};
+        if (isTruth(token) && !params[name]) return {literal: name.toLowerCase(), tick: token};
         if (params[name] && peek().type !== '(') {
             const result = node(params[name] === '%b' ?
                 'argument_reporter_boolean' : 'argument_reporter_string_number');
@@ -943,7 +965,8 @@ export const parse = (source, specs, mode, env) => {
             const result = node(IF_CHAIN);
             const total = branches.length + (otherwise ? 1 : 0);
             result.mutation = {branches: String(total), 'ends-in-else': String(otherwise)};
-            branches.forEach(({condition, body}, i) => {
+            branches.forEach(({condition: written, body}, i) => {
+                const condition = truth(written);
                 const shadow = {...node('checkbox'), fields: {CHECKBOX: {value: 'FALSE'}}};
                 if (condition.literal === 'true') shadow.fields.CHECKBOX.value = 'TRUE';
                 else if (!condition.block && !condition.empty && condition.literal !== 'false') fail('boolean');

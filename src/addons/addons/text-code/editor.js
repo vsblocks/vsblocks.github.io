@@ -625,6 +625,26 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             closeMenu();
             render();
         },
+        // Swaps words in the text without moving the cursor away from where it was.
+        replace (changes) {
+            let value = input.value;
+            let {selectionStart: start, selectionEnd: end} = input;
+            const offsets = [0];
+            for (let i = 0; i < value.length; i++) if (value[i] === '\n') offsets.push(i + 1);
+            const sorted = changes.map(c => ({...c, from: offsets[c.line - 1] + c.column}))
+                .sort((a, b) => b.from - a.from);
+            for (const {from, length, text} of sorted) {
+                const to = from + length;
+                const move = at => (at >= to ? at + text.length - length : (at > from ? from + text.length : at));
+                value = value.slice(0, from) + text + value.slice(to);
+                start = move(start);
+                end = move(end);
+            }
+            input.value = value;
+            input.setSelectionRange(start, end);
+            closeMenu();
+            render();
+        },
         reset (text) {
             input.value = text;
             input.setSelectionRange(0, 0);
