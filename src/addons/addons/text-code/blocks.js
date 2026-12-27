@@ -132,6 +132,21 @@ export default function createBridge (Blockly, vm, mainWorkspace) {
         return result;
     };
 
+    // The entries of a dropdown, asked from a throwaway block so that live menus are current.
+    const options = (type, name) => {
+        const scratch = new Blockly.Workspace();
+        Blockly.Events.disable();
+        try {
+            const field = scratch.newBlock(type).getField(name);
+            return field && field.getOptions ? field.getOptions() : null;
+        } catch (e) {
+            return null;
+        } finally {
+            Blockly.Events.enable();
+            scratch.dispose();
+        }
+    };
+
     const domToTree = element => {
         const node = {
             type: element.getAttribute('type'),
@@ -291,5 +306,5 @@ export default function createBridge (Blockly, vm, mainWorkspace) {
     const signature = store => (store.length ?
         JSON.stringify(store, (key, value) => (key === 'kept' || key === 'consumed' ? undefined : value)) : '');
 
-    return {specs, toTree, topBlocks, apply, procedure, procedures, names, newId, clone, signature};
+    return {options, specs, toTree, topBlocks, apply, procedure, procedures, names, newId, clone, signature};
 }

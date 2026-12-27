@@ -73,7 +73,7 @@ export const nameOf = type => {
 };
 
 // Blocks that grow with + and -: one command with any number of values.
-const CHAINS = {
+export const CHAINS = {
     join_all: {type: 'operator_expandablejoininputs', input: 'INPUT'},
     math_all: {
         type: 'operator_expandableMath', input: 'NUM',
@@ -94,13 +94,13 @@ const quote = text => JSON.stringify(String(text));
 const plainNumber = text => NUMBER.test(text) && String(Number(text)) === text;
 // Words that would be read as something else if a variable were written bare.
 const RESERVED = new Set([...WORDS, 'true', 'false', 'forever', '_']);
-const isVarName = name => IDENT.test(name) && !RESERVED.has(name);
+export const isVarName = name => IDENT.test(name) && !RESERVED.has(name);
 // Names with spaces or signs can be written bare too, because the reader knows them.
 const LOOSE_NAME = /^(?=.*\p{L})[\p{L}\p{N}_](?:[\p{L}\p{N}_ \-?!'.()/%#+*]*[\p{L}\p{N}_?!'.)%])?$/u;
-const isBare = name => isVarName(name) || (LOOSE_NAME.test(name) && !RESERVED.has(name));
+export const isBare = name => isVarName(name) || (LOOSE_NAME.test(name) && !RESERVED.has(name));
 const PROCEDURE = /^([\p{L}_][\p{L}\p{N}_]*(?: [\p{L}_][\p{L}\p{N}_]*)*)((?: %[sb])*)$/u;
 // "jump %s %b" is written jump(a, bool b); other labels keep their quotes.
-const shortProc = proccode => {
+export const shortProc = proccode => {
     const match = PROCEDURE.exec(proccode);
     return match && !RESERVED.has(match[1].split(' ')[0]) && !Object.values(ALIASES).includes(match[1]) ?
         match[1] : null;

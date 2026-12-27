@@ -1,5 +1,6 @@
 /* The text editor laid over the block area. */
 import {print, ALIASES} from './lang.js';
+import {callAt, choicesFor} from './complete.js';
 
 const INDENT = '    ';
 const KEYWORDS = new Set(['if', 'elif', 'multi_if', 'else', 'define', 'call', 'pass', 'and', 'or', 'not', 'true', 'false', 'warp',
@@ -340,6 +341,12 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         const choice = choices[index];
         closeMenu();
         if (!choice) return;
+        if (choice.option) {
+            // A dropdown value takes the place of the argument, and nothing else.
+            replace(wordRange[0], wordRange[1], choice.name);
+            closeMenu();
+            return;
+        }
         let text = choice.text;
         if (!text) text = printTree(defaultTree(choice.type));
         const spec = choice.type && bridge.specs()[choice.type];
@@ -368,7 +375,83 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         return {x: rect.left, y: rect.bottom};
     };
 
+    const showMenu = active => {
+        chosen = active;
+        menu.textContent = '';
+        choices.forEach((choice, index) => {
+            const item = create('div', 'tc-choice', menu);
+            create('span', 'tc-name', item).textContent = choice.name;
+            create('span', 'tc-label', item).textContent = choice.label;
+            item.addEventListener('pointerdown', event => {
+                event.preventDefault();
+                accept(index);
+            });
+        });
+        menu.children[chosen].classList.add('tc-active');
+        menu.hidden = false;
+        const point = caretPoint();
+        const bounds = root.getBoundingClientRect();
+        const left = Math.max(4, Math.min(point.x - bounds.left, bounds.width - menu.offsetWidth - 4));
+        let top = point.y - bounds.top + 2;
+        if (top + menu.offsetHeight > bounds.height) top = Math.max(4, top - menu.offsetHeight - 24);
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+        menu.scrollTop = 0;
+        menu.children[chosen].scrollIntoView({block: 'nearest'});
+    };
+
+    const parameters = () => {
+        const found = [];
+        for (const header of input.value.matchAll(/^\s*define\b[^(\n]*\((.*)\)/gm)) {
+            for (const part of header[1].split(',')) {
+                const name = part.trim().replace(/^bool\s+/, '');
+                if (name) found.push(name);
+            }
+        }
+        return found;
+    };
+
+    // Inside a dropdown value: its own choices. True when this took care of the menu.
+    const openDropdown = how => {
+        const position = input.selectionStart;
+        const value = input.value;
+        const lineStart = value.lastIndexOf('\n', position - 1) + 1;
+        const before = value.slice(lineStart, position);
+        if (input.selectionEnd !== position || /^\s*define\b/.test(before)) return false;
+        const call = callAt(before, python());
+        if (!call) return false;
+        const all = choicesFor(call, {bridge, workspace: workspace(), names: bridge.names(workspace()),
+            params: parameters(), say});
+        if (!all || !all.length) return false;
+
+        let lineEnd = value.indexOf('\n', position);
+        if (lineEnd === -1) lineEnd = value.length;
+        const rest = value.slice(position, lineEnd);
+        const quoted = call.text.startsWith('"');
+        const tail = (quoted ? /^(?:\\.|[^"\\])*"?/ : /^[^,)"]*/).exec(rest)[0];
+        const current = (call.text + tail).trim();
+        const typed = call.text.replace(/^"/, '').toLowerCase();
+        const matches = item => item.value.toLowerCase().includes(typed) ||
+            item.name.toLowerCase().includes(typed) || item.label.toLowerCase().includes(typed);
+        const exact = item => item.name === current || item.value === current;
+        const starts = item => item.value.toLowerCase().startsWith(typed) || item.label.toLowerCase().startsWith(typed);
+        // Clicking or Ctrl+Space shows everything; typing narrows it down.
+        const listed = how === 'typed' ? all.filter(matches).sort((a, b) => starts(b) - starts(a)) : all;
+        // A finished value lets Enter make a new line.
+        if (!listed.length || (how === 'typed' && typed && all.some(exact))) {
+            // Something else is being written here (a sum, another block): the usual suggestions.
+            if (!listed.length) return false;
+            closeMenu();
+            return true;
+        }
+        wordRange = [lineStart + call.from, position + (current ? tail.length : 0)];
+        choices = listed.map(item => ({...item, option: true, label: item.label === item.value ? '' : item.label}));
+        showMenu(Math.max(0, choices.findIndex(exact)));
+        return true;
+    };
+
     const openMenu = forced => {
+        if (openDropdown(forced ? 'all' : 'typed')) return undefined;
         const position = input.selectionStart;
         const before = input.value.slice(0, position);
         const word = /[\p{L}_][\p{L}\p{N}_.]*$/u.exec(before);
@@ -404,41 +487,30 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
                 if (!spaced.length) return closeMenu();
             }
         }
+        // "pendown" finds pen.penDown, "gotoxy" finds go_to_xy, "penc" finds pen.setPenColor…
+        const plain = text => text.toLowerCase().replace(/[._]/g, '');
+        const compact = plain(typed);
         const rank = item => {
             const name = item.name.toLowerCase();
             if (name === typed) return 0;
             if (name.startsWith(typed)) return 1;
-            if (name.includes(typed)) return 2;
-            return item.label.toLowerCase().includes(typed) ? 3 : 9;
+            const short = name.slice(name.indexOf('.') + 1);
+            if (compact && (short.startsWith(typed) || plain(name).startsWith(compact))) return 2;
+            if (name.includes(typed) || (compact && plain(name).includes(compact))) return 3;
+            const label = item.label.toLowerCase();
+            // The block's own words, in the person's language: "mova", "espere"…
+            if (typed.length > 2 && label.startsWith(typed)) return 2;
+            return label.includes(typed) ? 4 : 9;
         };
         choices = spaced.length ? spaced : all.map(item => [rank(item), item]).filter(pair => pair[0] < 9)
             .sort((a, b) => a[0] - b[0]).slice(0, forced && !typed ? 300 : 30).map(pair => pair[1]);
         // While typing, stay out of the way unless a name really starts like this; a name that is
         // already complete must let Enter make a new line.
-        if (!choices.length || (!forced && !spaced.length && !choices[0].name.toLowerCase().startsWith(typed))) {
+        const weak = () => rank(choices[0]) > 2 || ['pass', 'else', 'true', 'false', 'and', 'or', 'not'].includes(typed);
+        if (!choices.length || (!forced && !spaced.length && weak())) {
             return closeMenu();
         }
-        chosen = 0;
-        menu.textContent = '';
-        choices.forEach((choice, index) => {
-            const item = create('div', 'tc-choice', menu);
-            create('span', 'tc-name', item).textContent = choice.name;
-            create('span', 'tc-label', item).textContent = choice.label;
-            item.addEventListener('pointerdown', event => {
-                event.preventDefault();
-                accept(index);
-            });
-        });
-        menu.children[0].classList.add('tc-active');
-        menu.hidden = false;
-        const point = caretPoint();
-        const bounds = root.getBoundingClientRect();
-        const left = Math.max(4, Math.min(point.x - bounds.left, bounds.width - menu.offsetWidth - 4));
-        let top = point.y - bounds.top + 2;
-        if (top + menu.offsetHeight > bounds.height) top = Math.max(4, top - menu.offsetHeight - 24);
-        menu.style.left = `${left}px`;
-        menu.style.top = `${top}px`;
-        menu.scrollTop = 0;
+        showMenu(0);
         return undefined;
     };
 
@@ -463,7 +535,11 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         closeMenu();
         onApply();
     });
-    input.addEventListener('click', closeMenu);
+    // Clicking a dropdown value opens its list, as on the block.
+    input.addEventListener('click', () => {
+        closeMenu();
+        openDropdown('all');
+    });
 
     input.addEventListener('keydown', event => {
         const command = event.ctrlKey || event.metaKey;
@@ -488,8 +564,8 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
                 return;
             }
         }
-        const start = input.selectionStart;
-        const end = input.selectionEnd;
+        let start = input.selectionStart;
+        let end = input.selectionEnd;
         const value = input.value;
         const lineStart = value.lastIndexOf('\n', start - 1) + 1;
         if (command && event.code === 'Space') {
@@ -517,6 +593,13 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             input.setSelectionRange(lineStart, lineStart + changed.length);
         } else if (event.key === 'Enter') {
             event.preventDefault();
+            // Just before the closing ")" of a finished command, the new line goes after it.
+            const after = /^"?\)+ *[{:;]?(?=\n|$)/.exec(value.slice(start));
+            if (after && start === end) {
+                start += after[0].length;
+                end = start;
+                input.setSelectionRange(start, end);
+            }
             const line = value.slice(lineStart, start);
             const depth = ' '.repeat(indentOf(line));
             const opens = python() ? /:\s*$/.test(line) : /{\s*$/.test(line);
@@ -543,6 +626,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
                 replace(start, end, `${event.key}${value.slice(start, end)}${close}`);
                 input.setSelectionRange(start + 1, end + 1);
                 closeMenu();
+                if (start === end) openMenu(false);
             }
         } else if (!command && event.key === ')' && start === end && value[start] === ')') {
             event.preventDefault();
