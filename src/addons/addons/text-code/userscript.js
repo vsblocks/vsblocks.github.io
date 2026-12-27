@@ -155,6 +155,13 @@ export default async function ({addon}) {
                 portuguese,
                 onInput: edited,
                 onApply: apply,
+                onReprint: () => {
+                    const now = printWorkspace();
+                    shown = now.text;
+                    kept = now.kept;
+                    editor.setText(now.text);
+                    editor.setError(null);
+                },
                 workspace,
                 nameOf
             });

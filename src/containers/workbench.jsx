@@ -28,9 +28,11 @@ class Workbench extends React.Component {
     }
     componentDidMount () {
         window.addEventListener('keydown', this.handleKeyDown, true);
+        window.addEventListener('vs:open-commands', this.openCommands);
     }
     componentWillUnmount () {
         window.removeEventListener('keydown', this.handleKeyDown, true);
+        window.removeEventListener('vs:open-commands', this.openCommands);
     }
     handleKeyDown (e) {
         const key = String(e.key).toLowerCase();
@@ -41,10 +43,14 @@ class Workbench extends React.Component {
         if (!this.state.palette && document.querySelector('.ReactModalPortal .ReactModal__Content')) return;
         e.preventDefault();
         e.stopPropagation();
-        this.setState({palette: commands ? '>' : ''});
+        if (commands) this.openCommands();
+        else this.openFiles();
     }
     openCommands () {
-        this.setState({palette: '>'});
+        // Whatever editor is showing may add its own commands, asked while it still has the focus.
+        const extra = {commands: [], focused: false};
+        window.dispatchEvent(new CustomEvent('vs:commands', {detail: extra}));
+        this.setState({palette: '>', extra});
     }
     openFiles () {
         this.setState({palette: ''});
@@ -81,6 +87,12 @@ class Workbench extends React.Component {
         this.props.onActivateTab(BLOCKS_TAB_INDEX);
         this.props.onActivateTab(SOUNDS_TAB_INDEX);
     }
+    getAllCommands (t, downloadProject, extended) {
+        const own = this.getCommands(t, downloadProject, extended);
+        const {extra} = this.state;
+        if (!extra) return own;
+        return extra.focused ? extra.commands.concat(own) : own.concat(extra.commands);
+    }
     getCommands (t, downloadProject, extended) {
         const {vm, onActivateTab} = this.props;
         const command = (label, run, detail) => ({label, run, detail});
@@ -116,7 +128,7 @@ class Workbench extends React.Component {
                 <SB3Downloader>{(_className, downloadProject, extended) => (
                     this.state.palette === null ? null : (
                         <CommandPalette
-                            commands={this.getCommands(t, downloadProject, extended)}
+                            commands={this.getAllCommands(t, downloadProject, extended)}
                             initialQuery={this.state.palette}
                             key={this.state.palette}
                             t={t}

@@ -1,6 +1,7 @@
 /* The text editor laid over the block area. */
 import {print, ALIASES} from './lang.js';
 import {callAt, choicesFor} from './complete.js';
+import createExtras from './vscode.js';
 
 const INDENT = '    ';
 const KEYWORDS = new Set(['if', 'elif', 'multi_if', 'else', 'define', 'call', 'pass', 'and', 'or', 'not', 'true', 'false', 'warp',
@@ -65,7 +66,7 @@ const chunk = (lines, start, python) => {
 // Lines that only close or continue a block cannot be moved on their own.
 const movable = line => line.trim() && !/^\s*(}|else\b)/.test(line);
 
-export default function createEditor ({Blockly, bridge, mode, portuguese, onInput, onApply, workspace, nameOf}) {
+export default function createEditor ({Blockly, bridge, mode, portuguese, onInput, onApply, onReprint, workspace, nameOf}) {
     const python = () => mode() === 'python';
     const say = (en, pt) => (portuguese() ? pt : en);
     const create = (tag, className, parent) => {
@@ -95,12 +96,15 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
 
     let errorLine = 0;
     let errorText = null;
+    let extras = null;
 
     const renderStatus = () => {
         status.classList.toggle('tc-has-error', Boolean(errorText));
-        status.textContent = errorText || say(
-            'Ctrl+Space lists commands. Alt+↑ or ↓ moves a line. Click a block on the left to write it.',
-            'Ctrl+Espaço lista os comandos. Alt+↑ ou ↓ move a linha. Clique num bloco à esquerda para escrevê-lo.');
+        if (extras) {
+            extras.message.textContent = errorText || say(
+                'F1 shows every command and its key. Click a block on the left to write it.',
+                'F1 mostra os comandos e atalhos. Clique num bloco à esquerda para escrevê-lo.');
+        }
     };
 
     const render = () => {
@@ -122,6 +126,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             number.classList.toggle('tc-movable', Boolean(movable(line)));
             number.classList.toggle('tc-bad', index + 1 === errorLine);
         });
+        if (extras) extras.update();
     };
 
     /* ---- editing helpers; execCommand keeps the browser's undo working ---- */
@@ -564,6 +569,8 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
                 return;
             }
         }
+        // Escape closes the find box; every other shortcut is caught before it gets here.
+        if (event.key === 'Escape' && extras.keydown(event)) return;
         let start = input.selectionStart;
         let end = input.selectionEnd;
         const value = input.value;
@@ -571,9 +578,6 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         if (command && event.code === 'Space') {
             event.preventDefault();
             openMenu(true);
-        } else if (command && event.key === 'Enter') {
-            event.preventDefault();
-            onApply();
         } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
             event.preventDefault();
             moveByKey(event.key === 'ArrowUp' ? -1 : 1);
@@ -700,6 +704,23 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         else insertCommand(text);
     });
 
+    extras = createExtras({
+        root, sheet, paint, input, status, create, replace, say, python, bridge, workspace, render, renderStatus,
+        closeMenu, moveByKey,
+        suggest: () => openMenu(true),
+        // Turns what is typed into blocks now; false when it has an error.
+        commit: () => {
+            onApply();
+            return !errorText;
+        },
+        reprint: () => onReprint(),
+        notify: text => extras.notify(text),
+        commandEnd: index => {
+            const rows = input.value.split('\n');
+            const last = chunk(rows, index, python());
+            return rows.slice(0, last + 1).join('\n').length;
+        }
+    });
     renderStatus();
 
     return {
