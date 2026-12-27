@@ -1,6 +1,6 @@
 /* Everything that reads or changes real blocks. */
 
-export default function createBridge (Blockly, vm) {
+export default function createBridge (Blockly, vm, mainWorkspace) {
     const SOUP = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     const newId = () => Array.from({length: 20}, () => SOUP[Math.floor(Math.random() * SOUP.length)]).join('');
     const clone = value => JSON.parse(JSON.stringify(value));
@@ -58,7 +58,7 @@ export default function createBridge (Blockly, vm) {
 
     // What arguments every kind of block takes, asked from Blockly itself.
     const specs = () => {
-        const main = Blockly.getMainWorkspace();
+        const main = mainWorkspace();
         const toolbox = main && main.options && main.options.languageTree;
         const key = `${Object.keys(Blockly.Blocks).length}|${toolbox ? toolbox.outerHTML.length : 0}|${
             Blockly.ScratchMsgs && Blockly.ScratchMsgs.currentLocale_}`;
@@ -69,7 +69,7 @@ export default function createBridge (Blockly, vm) {
         Blockly.Events.disable();
         try {
             for (const type of Object.keys(Blockly.Blocks)) {
-                if (type.startsWith('procedures_') && type !== 'procedures_return') continue;
+                if (type.startsWith('procedures_') && !/^procedures_(return|set)$/.test(type)) continue;
                 try {
                     const block = scratch.newBlock(type);
                     const spec = {
@@ -238,6 +238,21 @@ export default function createBridge (Blockly, vm) {
         return attrs;
     };
 
+    const names = workspace => ({
+        variables: workspace.getVariablesOfType('').map(v => v.name),
+        lists: workspace.getVariablesOfType('list').map(v => v.name)
+    });
+
+    const procedures = workspace => {
+        const result = {};
+        for (const block of workspace.getAllBlocks()) {
+            if (block.type === 'procedures_prototype' || block.type === 'procedures_call') {
+                result[block.getProcCode()] = true;
+            }
+        }
+        return result;
+    };
+
     // Changes only the scripts whose text changed, then lines all of them up in one column.
     const apply = (workspace, trees, signatureOf) => {
         const old = topBlocks(workspace).map(block => ({block, signature: signatureOf(toTree(block))}));
@@ -276,5 +291,5 @@ export default function createBridge (Blockly, vm) {
     const signature = store => (store.length ?
         JSON.stringify(store, (key, value) => (key === 'kept' || key === 'consumed' ? undefined : value)) : '');
 
-    return {specs, toTree, topBlocks, apply, procedure, newId, clone, signature};
+    return {specs, toTree, topBlocks, apply, procedure, procedures, names, newId, clone, signature};
 }

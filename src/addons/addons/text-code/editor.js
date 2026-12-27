@@ -2,7 +2,7 @@
 import {print, ALIASES} from './lang.js';
 
 const INDENT = '    ';
-const KEYWORDS = new Set(['if', 'else', 'define', 'call', 'pass', 'and', 'or', 'not', 'true', 'false', 'warp',
+const KEYWORDS = new Set(['if', 'elif', 'multi_if', 'else', 'define', 'call', 'pass', 'and', 'or', 'not', 'true', 'false', 'warp',
     'repeat', 'forever', 'while', 'until', 'wait', 'wait_until', 'stop', 'return']);
 const HATS = /^on_/;
 
@@ -226,7 +226,8 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
 
     /* ---- writing whole blocks: suggestions and the palette ---- */
 
-    const printTree = tree => print([tree], bridge.specs(), mode(), []).replace(/\n$/, '');
+    const printTree = tree => print([tree], bridge.specs(), mode(), [], bridge.names(workspace()))
+        .replace(/\n$/, '');
 
     const defaultTree = type => {
         const spec = bridge.specs()[type];
@@ -314,15 +315,14 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         list.push({name: 'if', label: say('if … then', 'se … então'),
             text: python() ? 'if _:\n    pass' : 'if (_) {\n}'});
         list.push({name: 'define', label: say('make a block', 'criar um bloco'),
-            text: python() ? 'define "name"():\n    pass' : 'define "name"() {\n}'});
+            text: python() ? `define ${say('name', 'nome')}():\n    pass` : `define ${say('name', 'nome')}() {\n}`});
+        const own = [];
         for (const variable of workspace().getAllVariables()) {
-            if (variable.type === '') {
-                list.push({name: variable.name, label: say('variable', 'variável'),
-                    text: /^[\p{L}_][\p{L}\p{N}_]*$/u.test(variable.name) ?
-                        variable.name : `var(${JSON.stringify(variable.name)})`});
-            }
+            if (variable.type === '') own.push({name: variable.name, label: say('variable', 'variável')});
+            if (variable.type === 'list') own.push({name: variable.name, label: say('list', 'lista')});
         }
-        return list;
+        // The person's own names come first.
+        return own.map(item => ({...item, text: item.name, own: true})).concat(list);
     };
 
     const closeMenu = () => {
@@ -380,8 +380,12 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         };
         choices = suggestions().map(item => [rank(item), item]).filter(pair => pair[0] < 9)
             .sort((a, b) => a[0] - b[0]).slice(0, forced && !typed ? 300 : 30).map(pair => pair[1]);
-        if (!choices.length || (!forced && choices.length === 1 && choices[0].name.toLowerCase() === typed &&
-            choices[0].label === say('variable', 'variável'))) return closeMenu();
+        // While typing, stay out of the way unless a name really starts like this; a name that is
+        // already complete must let Enter make a new line.
+        const complete = !forced && choices.some(c => c.own && c.name.toLowerCase() === typed);
+        if (!choices.length || complete || (!forced && !choices[0].name.toLowerCase().startsWith(typed))) {
+            return closeMenu();
+        }
         chosen = 0;
         menu.textContent = '';
         choices.forEach((choice, index) => {
@@ -493,6 +497,28 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
                 const caret = start + 1 + depth.length + INDENT.length;
                 input.setSelectionRange(caret, caret);
             }
+        } else if (!command && (event.key === '(' || event.key === '"')) {
+            // Pairs: type the opening one, the closing one comes along.
+            const after = value[end] || '';
+            if (event.key === '"' && start === end && after === '"') {
+                event.preventDefault();
+                input.setSelectionRange(start + 1, start + 1);
+            } else if (start !== end || !after || /[\s),;:{]/.test(after)) {
+                const inText = (value.slice(lineStart, start).match(/"/g) || []).length % 2 === 1;
+                if (inText) return;
+                event.preventDefault();
+                const close = event.key === '(' ? ')' : '"';
+                replace(start, end, `${event.key}${value.slice(start, end)}${close}`);
+                input.setSelectionRange(start + 1, end + 1);
+                closeMenu();
+            }
+        } else if (!command && event.key === ')' && start === end && value[start] === ')') {
+            event.preventDefault();
+            input.setSelectionRange(start + 1, start + 1);
+        } else if (!command && event.key === 'Backspace' && start === end && start > 0 &&
+            ['()', '""'].includes(value.slice(start - 1, start + 1))) {
+            event.preventDefault();
+            replace(start - 1, start + 1, '');
         } else if (event.key === '}' && !python() && !value.slice(lineStart, start).trim() && start === end) {
             event.preventDefault();
             const depth = ' '.repeat(Math.max(0, start - lineStart - INDENT.length));

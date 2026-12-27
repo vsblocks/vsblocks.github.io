@@ -32,7 +32,7 @@ export const ALIASES = {
     operator_length: 'length', operator_contains: 'contains', operator_round: 'round',
     procedures_return: 'return', data_addtolist: 'add_to', data_deleteoflist: 'delete_from',
     data_deletealloflist: 'clear_list', data_itemoflist: 'item_of', data_lengthoflist: 'list_length',
-    data_showvariable: 'show_variable', data_hidevariable: 'hide_variable'
+    procedures_set: 'set_param', data_showvariable: 'show_variable', data_hidevariable: 'hide_variable'
 };
 
 // [operator, opcode, left input, right input, precedence]
@@ -51,7 +51,7 @@ const BINARY = [
     ['/', 'operator_divide', 'NUM1', 'NUM2', 6],
     ['%', 'operator_mod', 'NUM1', 'NUM2', 6]
 ];
-const WORDS = new Set(['if', 'else', 'define', 'call', 'var', 'list', 'keep', 'pass', 'not', 'and', 'or']);
+const WORDS = new Set(['if', 'elif', 'multi_if', 'else', 'define', 'call', 'var', 'list', 'keep', 'pass', 'not', 'and', 'or']);
 const IDENT = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 const NUMBER = /^-?(\d+(\.\d+)?|\.\d+)$/;
 
@@ -63,14 +63,48 @@ export class CodeError extends Error {
     }
 }
 
-export const nameOf = type => ALIASES[type] ||
-    (type.indexOf('_') > 0 ? `${type.slice(0, type.indexOf('_'))}.${type.slice(type.indexOf('_') + 1)}` : type);
+export const nameOf = type => {
+    if (ALIASES[type]) return ALIASES[type];
+    const cut = type.indexOf('_');
+    if (cut <= 0) return type;
+    // Some extensions start their id with a sorting prefix such as "0znzw".
+    const extension = type.slice(0, cut).replace(/^0[a-z]{4}(?=[A-Z])/, '');
+    return `${extension}.${type.slice(cut + 1)}`;
+};
+
+// Blocks that grow with + and -: one command with any number of values.
+const CHAINS = {
+    join_all: {type: 'operator_expandablejoininputs', input: 'INPUT'},
+    math_all: {
+        type: 'operator_expandableMath', input: 'NUM',
+        codes: {'+': '+', '-': '-', '*': '*', '/': '/', '^': '^'}
+    },
+    compare_all: {
+        type: 'operator_expandableCompare', input: 'INPUT',
+        codes: {'>': 'm', '>=': 'M', '<': 'l', '<=': 'L', '==': 'e', '===': 'E', '!=': 'n'}
+    },
+    logic_all: {
+        type: 'operator_expandableBool', input: 'BOOL', extra: {optimize: 'true'},
+        codes: {and: 'a', or: 'o', xor: 'x', nand: 'n', nor: 'N', xnor: 'X'}
+    }
+};
+const IF_CHAIN = 'control_expandableIf';
 
 const quote = text => JSON.stringify(String(text));
 const plainNumber = text => NUMBER.test(text) && String(Number(text)) === text;
-const RESERVED = new Set(Object.values(ALIASES));
-const isVarName = name => IDENT.test(name) && !WORDS.has(name) && !RESERVED.has(name) &&
-    name !== 'true' && name !== 'false';
+// Words that would be read as something else if a variable were written bare.
+const RESERVED = new Set([...WORDS, 'true', 'false', 'forever', '_']);
+const isVarName = name => IDENT.test(name) && !RESERVED.has(name);
+// Names with spaces or signs can be written bare too, because the reader knows them.
+const LOOSE_NAME = /^(?=.*\p{L})[\p{L}\p{N}_](?:[\p{L}\p{N}_ \-?!'.]*[\p{L}\p{N}_?!'.])?$/u;
+const isBare = name => isVarName(name) || (LOOSE_NAME.test(name) && !RESERVED.has(name.split(' ')[0]));
+const PROCEDURE = /^([\p{L}_][\p{L}\p{N}_]*(?: [\p{L}_][\p{L}\p{N}_]*)*)((?: %[sb])*)$/u;
+// "jump %s %b" is written jump(a, bool b); other labels keep their quotes.
+const shortProc = proccode => {
+    const match = PROCEDURE.exec(proccode);
+    return match && !RESERVED.has(match[1].split(' ')[0]) && !Object.values(ALIASES).includes(match[1]) ?
+        match[1] : null;
+};
 
 /* ---------------------------------------------------------------- printing */
 
@@ -79,8 +113,11 @@ const procArgs = mutation => ({
     ids: JSON.parse(mutation.argumentids || '[]')
 });
 
-export const print = (scripts, specs, mode, kept = []) => {
+export const print = (scripts, specs, mode, kept = [], names = {}) => {
     const python = mode === 'python';
+    const variables = new Set(names.variables || []);
+    const lists = new Set(names.lists || []);
+    let params = new Set();
     const lines = [];
 
     const keep = node => `keep(${kept.push(node) - 1})`;
@@ -92,11 +129,50 @@ export const print = (scripts, specs, mode, kept = []) => {
         const value = field.value;
         // A tick box: unticked reads the same as nothing there.
         if (shadow.type === 'checkbox') return String(value).toUpperCase() === 'TRUE' ? 'true' : '_';
-        if (field.vartype === undefined && /^(math_|text$)/.test(shadow.type) && plainNumber(value)) return value;
-        return quote(value);
+        if (field.vartype === undefined && /^(math_|text$)/.test(shadow.type)) {
+            return plainNumber(value) ? value : quote(value);
+        }
+        if (field.vartype === 'broadcast_msg') return option(value);
+        return /^colour/.test(shadow.type) ? quote(value) : option(value);
     };
 
-    const reference = (word, name) => (word === 'var' && isVarName(name) ? name : `${word}(${quote(name)})`);
+    const reference = (word, name) => {
+        const clash = word === 'list' && variables.has(name);
+        // A name with spaces can only be read bare once the project knows it.
+        const readable = isVarName(name) || (isBare(name) && (variables.has(name) || lists.has(name)));
+        return readable && !clash && !params.has(name) ? name : `${word}(${quote(name)})`;
+    };
+    // A name picked from a menu: no quotes when it cannot be mistaken for a variable.
+    const option = value => (isVarName(value) && !variables.has(value) && !lists.has(value) &&
+        !params.has(value) ? value : quote(value));
+
+    // join_all(a, b, c) and friends; null when the block holds something the words cannot say.
+    const chain = node => {
+        const entry = Object.entries(CHAINS).find(([, c]) => c.type === node.type);
+        if (!entry || !node.mutation) return null;
+        const [word, {input: prefix, codes, extra = {}}] = entry;
+        const {inputcount, menuvalues = '', ...rest} = node.mutation;
+        const count = Number(inputcount);
+        if (!count || JSON.stringify(rest) !== JSON.stringify(extra)) return null;
+        const parts = [];
+        for (let i = 1; i <= count; i++) {
+            if (codes && i > 1) {
+                const symbol = Object.keys(codes).find(key => codes[key] === menuvalues[i - 2]);
+                if (!symbol) return null;
+                parts.push(symbol);
+            }
+            parts.push(input(node, `${prefix}${i}`) || '_');
+        }
+        return `${word}(${parts.join(', ')})`;
+    };
+
+    const ifChain = node => {
+        if (node.type !== IF_CHAIN || !node.mutation) return null;
+        const branches = Number(node.mutation.branches);
+        const otherwise = node.mutation['ends-in-else'] === 'true';
+        const conditions = branches - (otherwise ? 1 : 0);
+        return conditions > 0 ? {branches, otherwise, conditions} : null;
+    };
 
     // A node is written as text only if reading that text gives the same node back.
     const expressible = node => {
@@ -104,6 +180,8 @@ export const print = (scripts, specs, mode, kept = []) => {
         if (node.type === 'procedures_definition' || node.type === 'procedures_call') return true;
         if (node.type.startsWith('argument_reporter')) return true;
         if (node.type === 'data_variable' || node.type === 'data_listcontents') return true;
+        if (ifChain(node)) return true;
+        if (Object.values(CHAINS).some(c => c.type === node.type)) return chain(node) !== null;
         if (!spec) return false;
         if (node.mutation && JSON.stringify(node.mutation) !== JSON.stringify(spec.mutation || null)) return false;
         // A placeholder that is not typed text (a draggable reporter, say) cannot be spelled out.
@@ -125,9 +203,12 @@ export const print = (scripts, specs, mode, kept = []) => {
         if (node.type === 'data_listcontents') return reference('list', node.fields.LIST.value);
         if (node.type.startsWith('argument_reporter')) {
             const name = node.fields.VALUE.value;
+            if (params.has(name) && isBare(name)) return name;
             return IDENT.test(name) ? `$${name}` : `$${quote(name)}`;
         }
         if (node.type === 'procedures_call') return call(node);
+        const grown = chain(node);
+        if (grown) return grown;
         if (node.type === 'operator_not') {
             const inner = input(node, 'OPERAND', 7);
             if (inner) return `${python ? 'not ' : '!'}${inner}`;
@@ -156,14 +237,20 @@ export const print = (scripts, specs, mode, kept = []) => {
         const args = specs[node.type].args.filter(a => a.kind !== 'sub').map(a => {
             if (a.kind === 'value') return input(node, a.name) || '_';
             const field = node.fields[a.name];
-            return field ? quote(field.value) : '_';
+            if (!field) return '_';
+            if (a.vartype === '') return reference('var', field.value);
+            if (a.vartype === 'list') return reference('list', field.value);
+            return option(field.value);
         });
         return `${nameOf(node.type)}(${args.join(', ')})`;
     };
 
     const call = node => {
         const {ids} = procArgs(node.mutation);
-        return `call ${quote(node.mutation.proccode)}(${ids.map(id => input(node, id) || '_').join(', ')})`;
+        const {proccode} = node.mutation;
+        const short = shortProc(proccode);
+        const head = short || `call ${quote(proccode)}`;
+        return `${head}(${ids.map(id => input(node, id) || '_').join(', ')})`;
     };
 
     const emit = (depth, text) => lines.push('    '.repeat(depth) + text);
@@ -190,10 +277,19 @@ export const print = (scripts, specs, mode, kept = []) => {
 
         if (node.type === 'procedures_definition') {
             const proto = node.values.custom_block.shadow || node.values.custom_block.block;
-            const {names} = procArgs(proto.mutation);
-            const params = names.map(n => (IDENT.test(n) ? n : quote(n))).join(', ');
+            const argumentNames = procArgs(proto.mutation).names;
+            const {proccode} = proto.mutation;
+            const short = shortProc(proccode);
+            const kinds = proccode.match(/%[sbn]/g) || [];
+            const list = argumentNames.map((n, i) => {
+                const written = isBare(n) ? n : quote(n);
+                return short && kinds[i] === '%b' ? `bool ${written}` : written;
+            }).join(', ');
             const warp = String(proto.mutation.warp) === 'true' ? ' warp' : '';
-            open(depth, `define ${quote(proto.mutation.proccode)}(${params})${warp}`, node.next);
+            const outer = params;
+            params = new Set(argumentNames);
+            open(depth, `define ${short || quote(proccode)}(${list})${warp}`, node.next);
+            params = outer;
             close(depth);
             node.consumed = true;
             return undefined;
@@ -205,6 +301,23 @@ export const print = (scripts, specs, mode, kept = []) => {
                 const op = node.type === 'data_setvariableto' ? '=' : '+=';
                 return emit(depth, `${reference('var', node.fields.VARIABLE.value)} ${op} ${value}${end}`);
             }
+        }
+        const grows = ifChain(node);
+        if (grows) {
+            const {conditions, otherwise} = grows;
+            for (let i = 1; i <= conditions; i++) {
+                const condition = input(node, `BOOL${i}`) || '_';
+                const word = i > 1 ? 'else if' : (conditions > 1 ? 'if' : 'multi_if');
+                const header = python ? `${word} ${condition}` : `${word} (${condition})`;
+                if (i > 1 && !python) emit(depth, `} ${header} {`);
+                else emit(depth, python ? `${header}:` : `${header} {`);
+                body(node.subs[`SUBSTACK${i}`], depth + 1);
+            }
+            if (otherwise) {
+                emit(depth, python ? 'else:' : '} else {');
+                body(node.subs[`SUBSTACK${grows.branches}`], depth + 1);
+            }
+            return close(depth);
         }
         const spec = specs[node.type];
         if (spec.hat) {
@@ -252,11 +365,16 @@ export const print = (scripts, specs, mode, kept = []) => {
 
 /* ----------------------------------------------------------------- reading */
 
-const SYMBOLS = ['&&', '||', '==', '!=', '<=', '>=', '+=', '{', '}', '(', ')', ',', ';', ':', '=', '<', '>',
+const SYMBOLS = ['===', '^', '&&', '||', '==', '!=', '<=', '>=', '+=', '{', '}', '(', ')', ',', ';', ':', '=', '<', '>',
     '+', '-', '*', '/', '%', '!', '.', '$'];
 
-export const tokenize = (source, mode) => {
+export const tokenize = (source, mode, known = [], blocks = []) => {
     const python = mode === 'python';
+    const spaced = [...new Set(known)].filter(n => !IDENT.test(n) && isBare(n)).sort((a, b) => b.length - a.length);
+    // Custom block names with spaces are recognised right before their "(".
+    const calls = [...new Set(blocks)].filter(n => n.includes(' ')).sort((a, b) => b.length - a.length);
+    const nameAt = (text, i) => calls.find(n => text.startsWith(n, i) && /^\s*\(/.test(text.slice(i + n.length))) ||
+        spaced.find(n => text.startsWith(n, i) && !/^([\p{L}\p{N}_]|\s*\()/u.test(text.slice(i + n.length)));
     const tokens = [];
     const indents = [0];
     let depth = 0;
@@ -296,7 +414,11 @@ export const tokenize = (source, mode) => {
         }
         while (i < text.length) {
             const c = text[i];
-            if (/\s/.test(c)) {
+            const long = (spaced.length || calls.length) && /[\p{L}\p{N}_]/u.test(c) && nameAt(text, i);
+            if (long) {
+                push('name', long, line);
+                i += long.length;
+            } else if (/\s/.test(c)) {
                 i++;
             } else if (python ? c === '#' : text.startsWith('//', i)) {
                 break;
@@ -310,6 +432,11 @@ export const tokenize = (source, mode) => {
                     value = match[0].slice(1, -1);
                 }
                 push('string', value, line);
+                i += match[0].length;
+            } else if (/\d/.test(c) && /^\d+[\p{L}_][\p{L}\p{N}_]*(?=\.)/u.test(text.slice(i))) {
+                // An extension id that starts with a digit.
+                const match = /^[\p{L}\p{N}_]+/u.exec(text.slice(i));
+                push('name', match[0], line);
                 i += match[0].length;
             } else if (/[\d.]/.test(c) && /^(\d+(\.\d+)?|\.\d+)/.test(text.slice(i))) {
                 const match = /^(\d+(\.\d+)?|\.\d+)/.exec(text.slice(i));
@@ -345,7 +472,22 @@ export const tokenize = (source, mode) => {
  * env: {kept, procedure(proccode) -> mutation | null, newId()}
  */
 export const parse = (source, specs, mode, env) => {
-    const tokens = tokenize(source, mode);
+    // Names with spaces that this text itself introduces.
+    const introduced = [];
+    for (const row of source.split('\n')) {
+        const set = /^\s*([\p{L}_][\p{L}\p{N}_ ]*?)\s*(\+=|=(?!=))/u.exec(row);
+        if (set && !RESERVED.has(set[1].split(' ')[0])) introduced.push(set[1]);
+        const header = /^\s*define\b[^(]*\((.*)\)/.exec(row);
+        if (header) introduced.push(...header[1].split(',').map(p => p.trim().replace(/^bool\s+/, '')));
+    }
+    const blockNames = Object.keys(env.procedures || {}).map(shortProc).filter(Boolean);
+    for (const row of source.split('\n')) {
+        const header = /^\s*define\s+([^("]+?)\s*\(/.exec(row);
+        if (header) blockNames.push(header[1]);
+    }
+    const variables = env.variables || [];
+    const lists = env.lists || [];
+    const tokens = tokenize(source, mode, [...variables, ...lists, ...introduced], blockNames);
     const python = mode === 'python';
     const byName = {};
     for (const type of Object.keys(specs)) {
@@ -396,6 +538,17 @@ export const parse = (source, specs, mode, env) => {
     };
 
     // An argument of a block: either typed text (literal) or a nested block.
+    // A bare word where a menu choice, message or variable is picked.
+    const word = () => {
+        const token = peek();
+        const next = peek(1);
+        const alone = token.type === 'name' && [',', ')'].includes(next.type);
+        if (!alone || token.value === '_' || params[token.value]) return null;
+        if (variables.includes(token.value) || lists.includes(token.value)) return null;
+        at++;
+        return {literal: token.value};
+    };
+
     const argument = () => {
         const token = peek();
         const next = peek(1);
@@ -439,13 +592,33 @@ export const parse = (source, specs, mode, env) => {
         }
     };
 
-    const list = () => {
+    // shape: what each position of the command takes, when that is known.
+    const list = (shape = []) => {
         const args = [];
         expect('(');
         if (eat(')')) return args;
-        do args.push(argument()); while (eat(','));
+        do {
+            const spec = shape[args.length];
+            const picked = spec && spec.pick && word();
+            const named = spec && spec.variable && peek().type === 'name' && [',', ')'].includes(peek(1).type);
+            args.push(picked || (named ? {literal: tokens[at++].value} : argument()));
+        } while (eat(','));
         expect(')');
         return args;
+    };
+
+    const shapeOf = name => {
+        const types = byName[name];
+        if (!types) return [];
+        const spec = specs[types[0]];
+        return spec.args.filter(a => a.kind !== 'sub').map(a => {
+            if (a.kind === 'field') {
+                const variable = a.vartype === '' || a.vartype === 'list';
+                return {variable, pick: !variable};
+            }
+            const preset = spec.shadows[a.name];
+            return {pick: Boolean(preset && !/^(math_|text$|checkbox|colour)/.test(preset.type))};
+        });
     };
 
     const build = (name, args) => {
@@ -459,8 +632,11 @@ export const parse = (source, specs, mode, env) => {
         specs[type].args.filter(a => a.kind !== 'sub').forEach((spec, index) => {
             const arg = args[index] || {empty: true};
             if (spec.kind === 'value') return setInput(result, spec.name, arg);
-            if (arg.block) return fail('text', name);
-            const value = arg.empty ? spec.value : arg.literal;
+            // var("name") or list("name") in the place where the name is asked for.
+            const named = arg.block && spec.vartype !== undefined &&
+                (arg.block.fields.VARIABLE || arg.block.fields.LIST);
+            if (arg.block && !named) return fail('text', name);
+            const value = named ? named.value : (arg.empty ? spec.value : arg.literal);
             result.fields[spec.name] = {value};
             if (spec.vartype !== undefined) result.fields[spec.name].vartype = spec.vartype;
             return undefined;
@@ -474,8 +650,8 @@ export const parse = (source, specs, mode, env) => {
         return result;
     };
 
-    const procedureCall = () => {
-        const proccode = expect('string').value;
+    const procedureCall = written => {
+        const proccode = written || expect('string').value;
         const args = list();
         const mutation = procedures[proccode] || env.procedure(proccode);
         if (!mutation) fail('procedure', proccode);
@@ -500,6 +676,82 @@ export const parse = (source, specs, mode, env) => {
         });
         return result;
     };
+
+    const chainCall = word => {
+        const {type, input: prefix, codes, extra = {}} = CHAINS[word];
+        if (!specs[type]) fail('unknown', word);
+        const result = node(type);
+        let menus = '';
+        let count = 0;
+        expect('(');
+        do {
+            if (codes && count) {
+                const token = tokens[at++];
+                const symbol = token.type === 'name' ? token.value : token.type;
+                const code = codes[symbol === '=' ? '==' : symbol];
+                if (!code) fail('expected', 'operator');
+                menus += code;
+                expect(',');
+            }
+            const arg = argument();
+            count++;
+            const name = `${prefix}${count}`;
+            const tick = prefix === 'BOOL';
+            const shadow = tick ?
+                {...node('checkbox'), fields: {CHECKBOX: {value: 'FALSE'}}} :
+                {...node(prefix === 'NUM' ? 'math_number' : 'text')};
+            if (!tick) {
+                const value = arg.block || arg.empty ? '' : arg.literal;
+                const number = prefix === 'NUM' && (value === '' || NUMBER.test(value));
+                if (prefix === 'NUM' && !number) shadow.type = 'text';
+                shadow.fields = {[shadow.type === 'math_number' ? 'NUM' : 'TEXT']: {value}};
+            } else if (!arg.block && !arg.empty) {
+                if (arg.literal !== 'true' && arg.literal !== 'false') fail('boolean');
+                shadow.fields.CHECKBOX.value = arg.literal.toUpperCase();
+            }
+            result.values[name] = {shadow, block: arg.block || null};
+        } while (eat(','));
+        expect(')');
+        result.mutation = {inputcount: String(count), ...(codes ? {menuvalues: menus} : {}), ...extra};
+        return result;
+    };
+
+    const procedureFor = (proccode, names) => {
+        const kinds = proccode.match(/%[sbn]/g) || [];
+        const old = env.procedure(proccode);
+        const ids = old ? procArgs(old).ids : names.map(() => env.newId());
+        return {
+            ...(old || {}),
+            proccode,
+            argumentids: JSON.stringify(ids),
+            argumentnames: JSON.stringify(names),
+            argumentdefaults: JSON.stringify(kinds.map(k => (k === '%b' ? 'false' : ''))),
+            warp: String(old ? old.warp : false)
+        };
+    };
+
+    // Read every "define" header first.
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].type !== 'name' || tokens[i].value !== 'define') continue;
+        let j = i + 1;
+        const quoted = tokens[j].type === 'string' ? tokens[j++].value : null;
+        const label = [];
+        while (!quoted && tokens[j].type === 'name') label.push(tokens[j++].value);
+        if (tokens[j].type !== '(') continue;
+        j++;
+        const names = [];
+        const flags = [];
+        while (tokens[j].type === 'name' || tokens[j].type === 'string') {
+            const bool = tokens[j].value === 'bool' && ['name', 'string'].includes(tokens[j + 1].type);
+            if (bool) j++;
+            flags.push(bool);
+            names.push(tokens[j++].value);
+            if (tokens[j].type !== ',') break;
+            j++;
+        }
+        const proccode = quoted === null ? label.join(' ') + flags.map(b => (b ? ' %b' : ' %s')).join('') : quoted;
+        procedures[proccode] = procedureFor(proccode, names);
+    }
 
     const primary = () => {
         const token = peek();
@@ -530,7 +782,14 @@ export const parse = (source, specs, mode, env) => {
         at++;
         let name = token.value;
         if (name === '_') return {empty: true};
+        if (params[name] && peek().type !== '(') {
+            const result = node(params[name] === '%b' ?
+                'argument_reporter_boolean' : 'argument_reporter_string_number');
+            result.fields.VALUE = {value: name};
+            return result;
+        }
         if (name === 'call') return procedureCall();
+        if (CHAINS[name] && peek().type === '(') return chainCall(name);
         if ((name === 'var' || name === 'list') && peek().type === '(') {
             expect('(');
             const value = expect('string').value;
@@ -546,13 +805,19 @@ export const parse = (source, specs, mode, env) => {
             return {...JSON.parse(JSON.stringify(kept)), kept: true};
         }
         while (eat('.')) name += `.${expect('name').value}`;
-        if (peek().type === '(') return build(name, list());
-        if (byName[name] && (peek().type === '{' || specs[byName[name][0]].args.every(a => a.kind === 'sub'))) {
-            return build(name, []);
+        if (peek().type === '(') {
+            if (byName[name]) return build(name, list(shapeOf(name)));
+            const custom = Object.keys({...procedures, ...env.procedures})
+                .find(proccode => shortProc(proccode) === name);
+            if (!custom) fail('unknown', name);
+            return procedureCall(custom);
         }
+        if (byName[name] && peek().type === '{') return build(name, []);
+        if (variables.includes(name) || assigned.has(name)) return dataNode('data_variable', 'VARIABLE', name, '');
+        if (lists.includes(name)) return dataNode('data_listcontents', 'LIST', name, 'list');
+        if (byName[name] && specs[byName[name][0]].args.every(a => a.kind === 'sub')) return build(name, []);
         // A misspelled command must not silently become a new variable.
-        if (!env.hasVariable(name) && !assigned.has(name)) fail('unknown', name);
-        return dataNode('data_variable', 'VARIABLE', name, '');
+        return fail('unknown', name);
     };
 
     const expression = minimum => {
@@ -562,6 +827,8 @@ export const parse = (source, specs, mode, env) => {
             let op = token.type;
             if (token.type === 'name' && token.value === 'and') op = '&&';
             if (token.type === 'name' && token.value === 'or') op = '||';
+            // "=" inside an expression means "is equal to".
+            if (op === '=') op = '==';
             const binary = BINARY.find(b => b[0] === op);
             if (!binary || binary[4] < minimum) break;
             at++;
@@ -591,26 +858,28 @@ export const parse = (source, specs, mode, env) => {
     };
 
     const definition = () => {
-        const proccode = expect('string').value;
+        const quoted = eat('string');
+        let label = quoted ? null : expect('name').value;
+        while (!quoted && peek().type === 'name') label += ` ${tokens[at++].value}`;
         const names = [];
+        const flags = [];
         expect('(');
         if (!eat(')')) {
-            do names.push((eat('string') || expect('name')).value); while (eat(','));
+            do {
+                const bool = peek().value === 'bool' && ['name', 'string'].includes(peek(1).type);
+                if (bool) at++;
+                flags.push(bool);
+                names.push((eat('string') || expect('name')).value);
+            } while (eat(','));
             expect(')');
         }
         const warp = Boolean(peek().value === 'warp' && eat('name'));
+        const proccode = quoted ? quoted.value : label + flags.map(b => (b ? ' %b' : ' %s')).join('');
         const kinds = proccode.match(/%[sbn]/g) || [];
         if (kinds.length !== names.length) fail('parameters', proccode);
-        const old = env.procedure(proccode);
-        const ids = old ? procArgs(old).ids : names.map(() => env.newId());
-        const mutation = {
-            ...(old || {}),
-            proccode,
-            argumentids: JSON.stringify(ids),
-            argumentnames: JSON.stringify(names),
-            argumentdefaults: JSON.stringify(kinds.map(k => (k === '%b' ? 'false' : ''))),
-            warp: String(warp)
-        };
+        const known = procedures[proccode] || procedureFor(proccode, names);
+        const {ids} = procArgs(known);
+        const mutation = {...known, warp: String(warp)};
         procedures[proccode] = mutation;
         const prototype = node('procedures_prototype');
         prototype.mutation = mutation;
@@ -641,24 +910,47 @@ export const parse = (source, specs, mode, env) => {
             at++;
             return definition();
         }
-        if (token.value === 'if') {
+        if (token.value === 'if' || token.value === 'multi_if' || token.value === 'elif') {
             at++;
-            const condition = argument();
-            const first = braces();
-            const mark = at;
-            while (['newline', ';', 'blank', 'comment'].includes(peek().type)) at++;
+            const branches = [{condition: argument(), body: braces()}];
+            let otherwise = false;
             let second = null;
-            const hasElse = peek().value === 'else';
-            if (hasElse) {
-                at++;
-                second = braces();
-            } else {
-                at = mark;
+            for (;;) {
+                const mark = at;
+                while (['newline', ';', 'blank', 'comment'].includes(peek().type)) at++;
+                const chained = peek().value === 'elif' || (peek().value === 'else' && peek(1).value === 'if');
+                if (chained) {
+                    at += peek().value === 'elif' ? 1 : 2;
+                    branches.push({condition: argument(), body: braces()});
+                } else if (peek().value === 'else') {
+                    at++;
+                    otherwise = true;
+                    second = braces();
+                    break;
+                } else {
+                    at = mark;
+                    break;
+                }
             }
-            const result = node(hasElse ? 'control_if_else' : 'control_if');
-            setInput(result, 'CONDITION', condition);
-            if (first) result.subs.SUBSTACK = first;
-            if (second) result.subs.SUBSTACK2 = second;
+            if (branches.length === 1 && token.value !== 'multi_if') {
+                const result = node(otherwise ? 'control_if_else' : 'control_if');
+                setInput(result, 'CONDITION', branches[0].condition);
+                if (branches[0].body) result.subs.SUBSTACK = branches[0].body;
+                if (second) result.subs.SUBSTACK2 = second;
+                return result;
+            }
+            if (!specs[IF_CHAIN]) fail('unknown', 'else if');
+            const result = node(IF_CHAIN);
+            const total = branches.length + (otherwise ? 1 : 0);
+            result.mutation = {branches: String(total), 'ends-in-else': String(otherwise)};
+            branches.forEach(({condition, body}, i) => {
+                const shadow = {...node('checkbox'), fields: {CHECKBOX: {value: 'FALSE'}}};
+                if (condition.literal === 'true') shadow.fields.CHECKBOX.value = 'TRUE';
+                else if (!condition.block && !condition.empty && condition.literal !== 'false') fail('boolean');
+                result.values[`BOOL${i + 1}`] = {shadow, block: condition.block || null};
+                if (body) result.subs[`SUBSTACK${i + 1}`] = body;
+            });
+            if (second) result.subs[`SUBSTACK${total}`] = second;
             return result;
         }
         const next = peek(1);

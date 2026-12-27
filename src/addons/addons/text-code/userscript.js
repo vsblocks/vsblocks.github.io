@@ -12,7 +12,14 @@ export default async function ({addon}) {
     const vm = addon.tab.traps.vm;
     const mode = () => (addon.settings.get('style') === 'python' ? 'python' : 'javascript');
     const portuguese = () => /^pt/i.test((Blockly.ScratchMsgs && Blockly.ScratchMsgs.currentLocale_) || '');
-    const bridge = createBridge(Blockly, vm);
+    // The "Make a Block" window injects a second, toolbox-less block area. Never write into it.
+    let main = null;
+    const workspace = () => {
+        const current = Blockly.getMainWorkspace();
+        if (current && current.options && current.options.languageTree) main = current;
+        return main;
+    };
+    const bridge = createBridge(Blockly, vm, workspace);
 
     // Text that does not compile yet is kept per sprite and tab.
     const drafts = new Map();
@@ -23,7 +30,6 @@ export default async function ({addon}) {
     let kept = [];
     let listening = null;
 
-    const workspace = () => Blockly.getMainWorkspace();
     const contextKey = () => {
         const target = vm.editingTarget;
         if (!target) return null;
@@ -34,7 +40,7 @@ export default async function ({addon}) {
     const printWorkspace = () => {
         const store = [];
         const trees = bridge.topBlocks(workspace()).map(block => bridge.toTree(block));
-        return {text: print(trees, bridge.specs(), mode(), store), kept: store};
+        return {text: print(trees, bridge.specs(), mode(), store, bridge.names(workspace())), kept: store};
     };
 
     const MESSAGES = {
@@ -71,11 +77,12 @@ export default async function ({addon}) {
         const source = editor.getText();
         try {
             const env = {kept, procedure: proccode => bridge.procedure(workspace(), proccode), newId: bridge.newId,
-                hasVariable: name => Boolean(workspace().getVariable(name, ''))};
+                procedures: bridge.procedures(workspace()), ...bridge.names(workspace())};
             const trees = parse(source, bridge.specs(), mode(), env);
+            const names = bridge.names(workspace());
             bridge.apply(workspace(), trees, tree => {
                 const store = [];
-                return print([bridge.clone(tree)], bridge.specs(), mode(), store) + bridge.signature(store);
+                return print([bridge.clone(tree)], bridge.specs(), mode(), store, names) + bridge.signature(store);
             });
             pending = false;
             drafts.delete(context);
