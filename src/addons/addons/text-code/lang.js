@@ -96,8 +96,8 @@ const plainNumber = text => NUMBER.test(text) && String(Number(text)) === text;
 const RESERVED = new Set([...WORDS, 'true', 'false', 'forever', '_']);
 const isVarName = name => IDENT.test(name) && !RESERVED.has(name);
 // Names with spaces or signs can be written bare too, because the reader knows them.
-const LOOSE_NAME = /^(?=.*\p{L})[\p{L}\p{N}_](?:[\p{L}\p{N}_ \-?!'.]*[\p{L}\p{N}_?!'.])?$/u;
-const isBare = name => isVarName(name) || (LOOSE_NAME.test(name) && !RESERVED.has(name.split(' ')[0]));
+const LOOSE_NAME = /^(?=.*\p{L})[\p{L}\p{N}_](?:[\p{L}\p{N}_ \-?!'.()/%#+*]*[\p{L}\p{N}_?!'.)%])?$/u;
+const isBare = name => isVarName(name) || (LOOSE_NAME.test(name) && !RESERVED.has(name));
 const PROCEDURE = /^([\p{L}_][\p{L}\p{N}_]*(?: [\p{L}_][\p{L}\p{N}_]*)*)((?: %[sb])*)$/u;
 // "jump %s %b" is written jump(a, bool b); other labels keep their quotes.
 const shortProc = proccode => {
@@ -480,8 +480,10 @@ export const parse = (source, specs, mode, env) => {
     // Names with spaces that this text itself introduces.
     const introduced = [];
     for (const row of source.split('\n')) {
-        const set = /^\s*([\p{L}_][\p{L}\p{N}_ ]*?)\s*(\+=|=(?!=))/u.exec(row);
-        if (set && !RESERVED.has(set[1].split(' ')[0])) introduced.push(set[1]);
+        const set = /^\s*([^="]+?)\s*(\+=|(?<![!<>=])=(?!=))/.exec(row);
+        // "if a = 1" followed by ":" or "{" is a condition, not a new name.
+        const condition = set && RESERVED.has(set[1].split(/[ (]/)[0]) && /[:{]\s*$/.test(row);
+        if (set && !condition && isBare(set[1])) introduced.push(set[1]);
         const header = /^\s*define\b[^(]*\((.*)\)/.exec(row);
         if (header) introduced.push(...header[1].split(',').map(p => p.trim().replace(/^bool\s+/, '')));
     }

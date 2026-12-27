@@ -321,6 +321,13 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             if (variable.type === '') own.push({name: variable.name, label: say('variable', 'variável')});
             if (variable.type === 'list') own.push({name: variable.name, label: say('list', 'lista')});
         }
+        // Parameters of the blocks defined in this text.
+        for (const header of input.value.matchAll(/^\s*define\b[^(\n]*\((.*)\)/gm)) {
+            for (const part of header[1].split(',')) {
+                const name = part.trim().replace(/^bool\s+/, '');
+                if (name) own.push({name, label: say('parameter', 'parâmetro')});
+            }
+        }
         // The person's own names come first.
         return own.map(item => ({...item, text: item.name, own: true})).concat(list);
     };
@@ -369,8 +376,34 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         const line = before.slice(before.lastIndexOf('\n') + 1);
         const quoted = (line.match(/"/g) || []).length % 2 === 1;
         const commented = python() ? line.includes('#') : line.includes('//');
-        if (!forced && (typed.length < 2 || quoted || commented)) return closeMenu();
+        const header = /^\s*define\b/.test(line);
+        if (!forced && (typed.length < 2 || quoted || commented || header)) return closeMenu();
         wordRange = [position - typed.length, position];
+        const all = suggestions();
+        const lower = line.toLowerCase();
+        // Is `text` at the end of the line, not glued to a longer word?
+        const ends = text => lower.endsWith(text) && !/[\p{L}\p{N}_]/u.test(lower[lower.length - text.length - 1] || '');
+        let spaced = [];
+        if (!forced) {
+            // A finished name must let Enter make a new line.
+            if (all.some(c => c.own && ends(c.name.toLowerCase()))) return closeMenu();
+            // The next word of a name with spaces is never a command.
+            const previous = /([\p{L}\p{N}_]+) +$/u.exec(line.slice(0, line.length - typed.length));
+            if (previous && !['if', 'elif', 'else', 'not', 'and', 'or'].includes(previous[1])) {
+                for (const item of all.filter(c => c.own && c.name.includes(' '))) {
+                    const name = item.name.toLowerCase();
+                    for (let size = Math.min(name.length - 1, line.length); size > typed.length; size--) {
+                        if (ends(name.slice(0, size))) {
+                            spaced.push(item);
+                            wordRange = [position - size, position];
+                            break;
+                        }
+                    }
+                    if (spaced.length) break;
+                }
+                if (!spaced.length) return closeMenu();
+            }
+        }
         const rank = item => {
             const name = item.name.toLowerCase();
             if (name === typed) return 0;
@@ -378,12 +411,11 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             if (name.includes(typed)) return 2;
             return item.label.toLowerCase().includes(typed) ? 3 : 9;
         };
-        choices = suggestions().map(item => [rank(item), item]).filter(pair => pair[0] < 9)
+        choices = spaced.length ? spaced : all.map(item => [rank(item), item]).filter(pair => pair[0] < 9)
             .sort((a, b) => a[0] - b[0]).slice(0, forced && !typed ? 300 : 30).map(pair => pair[1]);
         // While typing, stay out of the way unless a name really starts like this; a name that is
         // already complete must let Enter make a new line.
-        const complete = !forced && choices.some(c => c.own && c.name.toLowerCase() === typed);
-        if (!choices.length || complete || (!forced && !choices[0].name.toLowerCase().startsWith(typed))) {
+        if (!choices.length || (!forced && !spaced.length && !choices[0].name.toLowerCase().startsWith(typed))) {
             return closeMenu();
         }
         chosen = 0;
