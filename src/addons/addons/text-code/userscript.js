@@ -3,7 +3,7 @@
  * text editor, one under the other. The blocks stay underneath: what is typed
  * is turned back into blocks, so running and saving work as usual.
  */
-import {parse, print, nameOf, CodeError} from './lang.js';
+import {parse, print, nameOf, setIndent, CodeError} from './lang.js';
 import createEditor from './editor.js';
 import createBridge from './blocks.js';
 
@@ -20,6 +20,8 @@ export default async function ({addon}) {
         return main;
     };
     const bridge = createBridge(Blockly, vm, workspace);
+    const option = id => addon.settings.get(id);
+    setIndent(Number(option('indentSize')) || 4);
 
     // Text that does not compile yet is kept per sprite and tab.
     const drafts = new Map();
@@ -101,7 +103,8 @@ export default async function ({addon}) {
     const edited = () => {
         pending = true;
         clearTimeout(timer);
-        timer = setTimeout(apply, 900);
+        // "manual" waits for Ctrl+S or for the editor to lose the focus.
+        if (option('applyDelay') !== 'manual') timer = setTimeout(apply, Number(option('applyDelay')) || 900);
     };
 
     const refresh = () => {
@@ -163,7 +166,9 @@ export default async function ({addon}) {
                     editor.setError(null);
                 },
                 workspace,
-                nameOf
+                nameOf,
+                option,
+                spriteName: () => (vm.editingTarget ? vm.editingTarget.getName() : 'code')
             });
         }
         if (editor.element.parentNode !== host) {
@@ -193,6 +198,8 @@ export default async function ({addon}) {
         if (addon.self.disabled) return;
         apply();
         document.body.setAttribute('data-vs-text-code', mode());
+        setIndent(Number(option('indentSize')) || 4);
+        if (editor) editor.configure();
         context = null;
         attach();
     });

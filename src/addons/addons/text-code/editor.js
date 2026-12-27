@@ -3,15 +3,16 @@ import {print, ALIASES} from './lang.js';
 import {callAt, choicesFor} from './complete.js';
 import createExtras from './vscode.js';
 
-const INDENT = '    ';
 const KEYWORDS = new Set(['if', 'elif', 'multi_if', 'else', 'define', 'call', 'pass', 'and', 'or', 'not', 'true', 'false', 'warp',
     'repeat', 'forever', 'while', 'until', 'wait', 'wait_until', 'stop', 'return']);
 const HATS = /^on_/;
 
 const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const highlight = (line, python) => {
-    const pattern = /(\/\/.*|#.*)|("(?:\\.|[^"\\])*"?)|(\$[\p{L}\p{N}_]*)|(\d+(?:\.\d+)?)|([\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}\p{N}_]+)*)|(\s+|.)/gu;
+const COLOR = /^"(#[0-9a-fA-F]{6})"$/;
+
+const highlight = (line, python, swatches) => {
+    const pattern = /(\/\/.*|#.*)|("(?:\\.|[^"\\])*"?)|(\$[\p{L}\p{N}_]*)|(\d+(?:\.\d+)?)|([\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}\p{N}_]+)*)|(^\s+|\s+|.)/gu;
     let html = '';
     let match;
     while ((match = pattern.exec(line))) {
@@ -34,7 +35,11 @@ const highlight = (line, python) => {
             else if (/^\s*\(/.test(line.slice(pattern.lastIndex)) || word.includes('.')) kind = 'function';
             else kind = 'variable';
         }
-        html += `<span class="tc-${kind}">${escape(text)}</span>`;
+        const color = swatches && kind === 'string' && COLOR.exec(text);
+        const style = color ? ` style="box-shadow: inset 0 -3px ${color[1]}"` : '';
+        // Leading spaces carry the indentation guides.
+        if (match.index === 0 && !text.trim()) kind = 'guide';
+        html += `<span class="tc-${kind}"${style}>${escape(text)}</span>`;
     }
     return html;
 };
@@ -66,8 +71,9 @@ const chunk = (lines, start, python) => {
 // Lines that only close or continue a block cannot be moved on their own.
 const movable = line => line.trim() && !/^\s*(}|else\b)/.test(line);
 
-export default function createEditor ({Blockly, bridge, mode, portuguese, onInput, onApply, onReprint, workspace, nameOf}) {
+export default function createEditor ({Blockly, bridge, mode, portuguese, onInput, onApply, onReprint, workspace, nameOf, option, spriteName}) {
     const python = () => mode() === 'python';
+    const unit = () => ' '.repeat(Number(option('indentSize')) || 4);
     const say = (en, pt) => (portuguese() ? pt : en);
     const create = (tag, className, parent) => {
         const element = document.createElement(tag);
@@ -110,7 +116,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
     const render = () => {
         const lines = input.value.split('\n');
         paint.innerHTML = lines.map((line, index) =>
-            `<div class="tc-line${index + 1 === errorLine ? ' tc-bad' : ''}">${highlight(line, python()) || '<br>'}</div>`
+            `<div class="tc-line${index + 1 === errorLine ? ' tc-bad' : ''}">${highlight(line, python(), option('colorPreview')) || '<br>'}</div>`
         ).join('');
         input.placeholder = python() ?
             say('Write here, for example:\n\non_flag():\n    move(10)',
@@ -164,7 +170,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         if (before >= 0) {
             const previous = rest[before];
             const opens = python() ? /:\s*$/.test(previous) : /{\s*$/.test(previous);
-            depth = indentOf(previous) + (opens ? INDENT.length : 0);
+            depth = indentOf(previous) + (opens ? unit().length : 0);
         }
         const after = rest[at] || '';
         if (python() && indentOf(after) > depth) depth = indentOf(after);
@@ -275,8 +281,8 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         const opener = python() ? /:$/ : /{$/;
         let caret = null;
         if (body.length > 1 && opener.test(body[0])) {
-            if (python() && body[1].trim() === 'pass') body[1] = INDENT;
-            else if (!python() && body[1] === '}') body.splice(1, 0, INDENT);
+            if (python() && body[1].trim() === 'pass') body[1] = unit();
+            else if (!python() && body[1] === '}') body.splice(1, 0, unit());
             caret = 1;
         }
         body = body.map(row => depth + row).join('\n');
@@ -456,6 +462,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
     };
 
     const openMenu = forced => {
+        if (!forced && !option('suggestions')) return closeMenu();
         if (openDropdown(forced ? 'all' : 'typed')) return undefined;
         const position = input.selectionStart;
         const before = input.value.slice(0, position);
@@ -543,7 +550,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
     // Clicking a dropdown value opens its list, as on the block.
     input.addEventListener('click', () => {
         closeMenu();
-        openDropdown('all');
+        if (option('suggestions')) openDropdown('all');
     });
 
     input.addEventListener('keydown', event => {
@@ -585,13 +592,13 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             event.preventDefault();
             const several = value.slice(start, end).includes('\n');
             if (!several && !event.shiftKey) {
-                replace(start, end, INDENT);
+                replace(start, end, unit());
                 return;
             }
             let last = value.indexOf('\n', end);
             if (last === -1) last = value.length;
             const changed = value.slice(lineStart, last).split('\n')
-                .map(line => (event.shiftKey ? line.replace(/^ {1,4}/, '') : INDENT + line))
+                .map(line => (event.shiftKey ? line.replace(new RegExp(`^ {1,${unit().length}}`), '') : unit() + line))
                 .join('\n');
             replace(lineStart, last, changed);
             input.setSelectionRange(lineStart, lineStart + changed.length);
@@ -607,16 +614,16 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             const line = value.slice(lineStart, start);
             const depth = ' '.repeat(indentOf(line));
             const opens = python() ? /:\s*$/.test(line) : /{\s*$/.test(line);
-            let text = `\n${depth}${opens ? INDENT : ''}`;
+            let text = `\n${depth}${opens ? unit() : ''}`;
             const unclosed = opens && !python() && value.split('\n').reduce((sum, row) => sum + braceBalance(row), 0) > 0 && !value.slice(start, value.indexOf('\n', start) + 1 || value.length).trim();
             const closing = opens && !python() && (value[end] === '}' || unclosed);
             if (closing) text += unclosed ? `\n${depth}}` : `\n${depth}`;
             replace(start, end, text);
             if (closing) {
-                const caret = start + 1 + depth.length + INDENT.length;
+                const caret = start + 1 + depth.length + unit().length;
                 input.setSelectionRange(caret, caret);
             }
-        } else if (!command && (event.key === '(' || event.key === '"')) {
+        } else if (!command && option('autoClose') && (event.key === '(' || event.key === '"')) {
             // Pairs: type the opening one, the closing one comes along.
             const after = value[end] || '';
             if (event.key === '"' && start === end && after === '"') {
@@ -641,7 +648,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             replace(start - 1, start + 1, '');
         } else if (event.key === '}' && !python() && !value.slice(lineStart, start).trim() && start === end) {
             event.preventDefault();
-            const depth = ' '.repeat(Math.max(0, start - lineStart - INDENT.length));
+            const depth = ' '.repeat(Math.max(0, start - lineStart - unit().length));
             replace(lineStart, start, `${depth}}`);
         }
     });
@@ -706,7 +713,7 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
 
     extras = createExtras({
         root, sheet, paint, input, status, create, replace, say, python, bridge, workspace, render, renderStatus,
-        closeMenu, moveByKey,
+        closeMenu, moveByKey, option, spriteName,
         suggest: () => openMenu(true),
         // Turns what is typed into blocks now; false when it has an error.
         commit: () => {
@@ -721,9 +728,28 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             return rows.slice(0, last + 1).join('\n').length;
         }
     });
+    const FONTS = {
+        jetbrains: '"JetBrains Mono"', cascadia: '"Cascadia Code"', fira: '"Fira Code"',
+        consolas: 'Consolas', courier: '"Courier New"'
+    };
+    // Settings that only change how the editor looks.
+    const configure = () => {
+        root.dataset.theme = option('theme');
+        const font = FONTS[option('font')];
+        if (font) root.style.setProperty('--tc-font', `${font}, monospace`);
+        else root.style.removeProperty('--tc-font');
+        root.style.setProperty('--tc-indent', `${unit().length}ch`);
+        root.classList.toggle('tc-nonumbers', !option('lineNumbers'));
+        root.classList.toggle('tc-noguides', !option('indentGuides'));
+        root.classList.toggle('tc-nostatus', !option('statusBar'));
+        closeMenu();
+        extras.configure();
+    };
+    configure();
     renderStatus();
 
     return {
+        configure,
         element: root,
         mount (host) {
             host.appendChild(root);

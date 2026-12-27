@@ -5,12 +5,12 @@
 import {callAt} from './complete.js';
 import {nameOf} from './lang.js';
 
-const INDENT = '    ';
-const SIZE_KEY = 'vsblocks:text-code-size';
+const ZOOM_KEY = 'vsblocks:text-code-zoom';
 const WORD = /[\p{L}\p{N}_]/u;
 
 export default function createExtras (api) {
-    const {root, sheet, paint, input, status, create, replace, say, python, bridge} = api;
+    const {root, sheet, paint, input, status, create, replace, say, python, bridge, option} = api;
+    const unit = () => ' '.repeat(Number(option('indentSize')) || 4);
     const mac = /Mac/.test(navigator.platform);
     const key = text => (mac ? text.replace('Ctrl', '⌘').replace('Alt', '⌥') : text);
 
@@ -20,7 +20,11 @@ export default function createExtras (api) {
     const message = create('span', 'tc-message', status);
     const place = create('button', 'tc-button', status);
     const more = create('button', 'tc-button', status);
-    place.type = more.type = 'button';
+    const gear = create('button', 'tc-button', status);
+    place.type = more.type = gear.type = 'button';
+    gear.textContent = '⚙';
+    gear.title = say('Editor settings', 'Configurações do editor');
+    gear.setAttribute('aria-label', gear.title);
 
     /* ---- lines ---- */
 
@@ -73,8 +77,8 @@ export default function createExtras (api) {
         });
     };
     const indent = back => rewrite(rows => rows.map(row => {
-        if (back) return row.replace(/^ {1,4}/, '');
-        return row.trim() ? INDENT + row : row;
+        if (back) return row.replace(new RegExp(`^ {1,${unit().length}}`), '');
+        return row.trim() ? unit() + row : row;
     }));
 
     const copyLines = down => {
@@ -100,7 +104,7 @@ export default function createExtras (api) {
         const from = lineStart(at);
         const row = input.value.slice(from, lineEnd(at));
         const opens = python() ? /:\s*$/.test(row) : /{\s*$/.test(row);
-        const depth = ' '.repeat(row.length - row.trimStart().length + (!above && opens ? INDENT.length : 0));
+        const depth = ' '.repeat(row.length - row.trimStart().length + (!above && opens ? unit().length : 0));
         const where = above ? from : lineEnd(at);
         replace(where, where, above ? `${depth}\n` : `\n${depth}`);
         const caret = where + depth.length + (above ? 0 : 1);
@@ -218,7 +222,7 @@ export default function createExtras (api) {
         hint.textContent = describe(start);
         if (document.activeElement === input || !find.hidden) {
             const row = paint.children[before.length - 1];
-            if (row && start === end) {
+            if (row && start === end && option('currentLine')) {
                 const current_ = create('div', 'tc-mark tc-current', marks);
                 current_.style.cssText = `left:0;right:0;top:${row.offsetTop}px;height:${row.offsetHeight}px`;
             }
@@ -382,11 +386,35 @@ export default function createExtras (api) {
         quick.hidden = true;
         if (focus !== false) input.focus();
     };
-    // A box at the top that asks for one line of text.
-    const ask = ({label, value = '', accept}) => {
+    // A box at the top: asks for one line of text, or picks one of `choices` by typing part of it.
+    const ask = ({label, value = '', accept, choices}) => {
         quick.textContent = '';
         const box = field(quick, label);
         box.value = value;
+        const list = create('div', 'tc-options', quick);
+        let listed = [];
+        let chosen = 0;
+        const run = index => {
+            const item = listed[index];
+            closeQuick();
+            if (!choices) accept(box.value);
+            else if (item) item.run();
+        };
+        const fill = () => {
+            list.textContent = '';
+            const typed = box.value.toLowerCase();
+            listed = (choices || []).filter(item => item.name.toLowerCase().includes(typed));
+            chosen = 0;
+            listed.forEach((item, index) => {
+                const element = create('div', index === chosen ? 'tc-choice tc-active' : 'tc-choice', list);
+                element.textContent = item.name;
+                element.addEventListener('pointerdown', event => {
+                    event.preventDefault();
+                    run(index);
+                });
+            });
+        };
+        box.addEventListener('input', fill);
         box.addEventListener('blur', () => closeQuick(false));
         box.addEventListener('keydown', event => {
             event.stopPropagation();
@@ -395,10 +423,16 @@ export default function createExtras (api) {
                 closeQuick();
             } else if (event.key === 'Enter') {
                 event.preventDefault();
-                closeQuick();
-                accept(box.value);
+                run(chosen);
+            } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && listed.length) {
+                event.preventDefault();
+                list.children[chosen].classList.remove('tc-active');
+                chosen = (chosen + (event.key === 'ArrowDown' ? 1 : -1) + listed.length) % listed.length;
+                list.children[chosen].classList.add('tc-active');
+                list.children[chosen].scrollIntoView({block: 'nearest'});
             }
         });
+        fill();
         quick.hidden = false;
         box.focus();
         box.select();
@@ -453,17 +487,83 @@ export default function createExtras (api) {
         });
     };
 
-    /* ---- zoom ---- */
+    /* ---- zoom and wrapping ---- */
 
-    let size = 14;
-    const resize = next => {
-        size = Math.max(10, Math.min(28, next));
+    // Ctrl+= and Ctrl+- are remembered as steps away from the size in the settings.
+    let zoom = 0;
+    let wrap = null;
+    try {
+        zoom = Number(localStorage.getItem(ZOOM_KEY)) || 0;
+    } catch (e) { /* private mode */ }
+    const apply = () => {
+        const size = Math.max(10, Math.min(28, (Number(option('fontSize')) || 14) + zoom));
         root.style.setProperty('--tc-size', `${size}px`);
         root.style.setProperty('--tc-row', `${Math.round(size * 1.57)}px`);
-        try {
-            localStorage.setItem(SIZE_KEY, String(size));
-        } catch (e) { /* private mode */ }
+        const wrapped = wrap === null ? option('wordWrap') : wrap;
+        root.classList.toggle('tc-nowrap', !wrapped);
+        input.wrap = wrapped ? 'soft' : 'off';
         api.render();
+    };
+    const resize = step => {
+        zoom = step ? Math.max(-6, Math.min(16, zoom + step)) : 0;
+        try {
+            localStorage.setItem(ZOOM_KEY, String(zoom));
+        } catch (e) { /* private mode */ }
+        apply();
+    };
+    const toggleWrap = () => {
+        wrap = root.classList.contains('tc-nowrap');
+        apply();
+    };
+
+    /* ---- finding blocks, exporting, settings ---- */
+
+    // Every script and block definition: the lines that start at the left edge and open a body.
+    const headers = () => lines()
+        .map((text, index) => ({text: text.trim().replace(/\s*[{:]$/, ''), index, raw: text}))
+        .filter(row => /^(define\b|on_|event\.when|control\.start)/.test(row.raw));
+    const jump = index => {
+        const caret = index ? lines().slice(0, index).join('\n').length + 1 : 0;
+        input.focus();
+        input.setSelectionRange(caret, caret);
+        reveal(caret);
+        update();
+    };
+    const goToBlock = () => {
+        const found = headers();
+        if (!found.length) return api.notify(say('No scripts here yet.', 'Ainda não há scripts aqui.'));
+        return ask({
+            label: say('Go to script or block', 'Ir para script ou bloco'),
+            choices: found.map(row => ({name: row.text, run: () => jump(row.index)}))
+        });
+    };
+    const definition = () => {
+        const from = lineStart(input.selectionStart);
+        const row = input.value.slice(from, lineEnd(from));
+        const found = headers().map(header => {
+            const match = /^define\s+"?(.*?)"?\s*\(/.exec(header.raw);
+            return match && {name: match[1], index: header.index};
+        }).filter(item => item && row.includes(`${item.name}(`))
+            .sort((a, b) => b.name.length - a.name.length)[0];
+        if (found) jump(found.index);
+        else api.notify(say('No block defined here is used on this line.',
+            'Esta linha não usa um bloco criado aqui.'));
+    };
+    const download = () => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([input.value], {type: 'text/plain'}));
+        link.download = `${api.spriteName()}.sbscript`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+    const copyAll = () => {
+        navigator.clipboard.writeText(input.value).then(
+            () => api.notify(say('Code copied.', 'Código copiado.')),
+            () => api.notify(say('The browser did not allow copying.', 'O navegador não deixou copiar.')));
+    };
+    const settings = () => {
+        const path = process.env.ROUTING_STYLE === 'wildcard' ? 'addons' : 'addons.html';
+        window.open(`${process.env.ROOT || ''}${path}#Text`);
     };
 
     /* ---- the command list and the keys ---- */
@@ -482,6 +582,15 @@ export default function createExtras (api) {
             match: event => event.altKey && event.shiftKey && event.code === 'KeyF', run: () => {
                 if (api.commit()) api.reprint();
             }},
+        {name: say('Go to script or block', 'Ir para script ou bloco'), keys: 'Ctrl+Shift+O',
+            match: press('o', true), run: goToBlock},
+        {name: say('Go to block definition', 'Ir para a definição do bloco'), keys: 'F12',
+            match: event => event.key === 'F12' && !ctrl(event), run: definition},
+        {name: say('Toggle line wrap', 'Quebrar ou não as linhas'), keys: 'Alt+Z',
+            match: event => event.altKey && !event.shiftKey && !event.ctrlKey && event.code === 'KeyZ', run: toggleWrap},
+        {name: say('Copy all code', 'Copiar todo o código'), run: copyAll},
+        {name: say('Download code (.sbscript)', 'Baixar código (.sbscript)'), run: download},
+        {name: say('Editor settings', 'Configurações do editor'), run: settings},
         {name: say('Toggle comment', 'Comentar ou descomentar'), keys: 'Ctrl+/',
             match: event => ctrl(event) && (event.key === '/' || event.key === ';'), run: comment},
         {name: say('Move line up', 'Mover linha para cima'), keys: 'Alt+↑', run: () => api.moveByKey(-1)},
@@ -504,11 +613,11 @@ export default function createExtras (api) {
             match: event => ctrl(event) && event.key === '[', run: () => indent(true)},
         {name: say('Show suggestions', 'Mostrar sugestões'), keys: 'Ctrl+Space', run: () => api.suggest()},
         {name: say('Zoom in', 'Aumentar letra'), keys: 'Ctrl+=',
-            match: event => ctrl(event) && (event.key === '=' || event.key === '+'), run: () => resize(size + 1)},
+            match: event => ctrl(event) && (event.key === '=' || event.key === '+'), run: () => resize(1)},
         {name: say('Zoom out', 'Diminuir letra'), keys: 'Ctrl+-',
-            match: event => ctrl(event) && event.key === '-', run: () => resize(size - 1)},
+            match: event => ctrl(event) && event.key === '-', run: () => resize(-1)},
         {name: say('Reset zoom', 'Letra no tamanho normal'), keys: 'Ctrl+0',
-            match: event => ctrl(event) && event.key === '0', run: () => resize(14)}
+            match: event => ctrl(event) && event.key === '0', run: () => resize(0)}
     ];
     // The editor's commands are listed in the app's command palette (F1, Ctrl+Shift+P).
     window.addEventListener('vs:commands', event => {
@@ -533,6 +642,7 @@ export default function createExtras (api) {
         window.dispatchEvent(new CustomEvent('vs:open-commands'));
     });
     place.addEventListener('click', goToLine);
+    gear.addEventListener('click', settings);
 
     const smartHome = select => {
         const {selectionStart: start, selectionEnd: end, selectionDirection} = input;
@@ -606,17 +716,11 @@ export default function createExtras (api) {
     for (const type of ['keyup', 'click', 'select', 'focus', 'blur']) input.addEventListener(type, update);
     root.addEventListener('keydown', event => event.stopPropagation());
 
-    try {
-        const saved = Number(localStorage.getItem(SIZE_KEY));
-        if (saved) size = Math.max(10, Math.min(28, saved));
-    } catch (e) { /* private mode */ }
-    root.style.setProperty('--tc-size', `${size}px`);
-    root.style.setProperty('--tc-row', `${Math.round(size * 1.57)}px`);
-
     let timer = null;
     return {
         keydown,
         update,
+        configure: apply,
         message,
         notify (text) {
             message.textContent = text;

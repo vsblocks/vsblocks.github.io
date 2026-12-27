@@ -113,6 +113,11 @@ const procArgs = mutation => ({
     ids: JSON.parse(mutation.argumentids || '[]')
 });
 
+let indentUnit = '    ';
+export const setIndent = size => {
+    indentUnit = ' '.repeat(size);
+};
+
 export const print = (scripts, specs, mode, kept = [], names = {}) => {
     const python = mode === 'python';
     const variables = new Set(names.variables || []);
@@ -211,13 +216,17 @@ export const print = (scripts, specs, mode, kept = [], names = {}) => {
         if (grown) return grown;
         if (node.type === 'operator_not') {
             const inner = input(node, 'OPERAND', 7);
-            if (inner) return `${python ? 'not ' : '!'}${inner}`;
+            if (inner && !python) return `!${inner}`;
+            // As the side of a comparison or a sum, "not x" needs its own parentheses.
+            if (inner) return parent >= 3 ? `(not ${inner})` : `not ${inner}`;
         }
         const binary = BINARY.find(b => b[1] === node.type);
         if (binary && specs[node.type]) {
             const [op, , a, b, level] = binary;
             const left = input(node, a, level);
-            const right = input(node, b, level + 1);
+            const other = node.values[b] && node.values[b].block;
+            const loose = level <= 2 && other && other.type === 'operator_not';
+            const right = input(node, b, loose ? 0 : level + 1);
             if (left && right) {
                 const word = python && op === '&&' ? 'and' : (python && op === '||' ? 'or' : op);
                 const text = `${left} ${word} ${right}`;
@@ -253,7 +262,7 @@ export const print = (scripts, specs, mode, kept = [], names = {}) => {
         return `${head}(${ids.map(id => input(node, id) || '_').join(', ')})`;
     };
 
-    const emit = (depth, text) => lines.push('    '.repeat(depth) + text);
+    const emit = (depth, text) => lines.push(indentUnit.repeat(depth) + text);
 
     const body = (first, depth) => {
         if (!first && python) emit(depth, 'pass');
@@ -800,9 +809,10 @@ export const parse = (source, specs, mode, env) => {
             setInput(result, 'NUM2', inner.type ? {block: inner} : inner);
             return result;
         }
-        if (eat('!') || (token.value === 'not' && eat('name'))) {
+        const worded = token.value === 'not' && token.type === 'name';
+        if (eat('!') || (worded && eat('name'))) {
             const result = node('operator_not');
-            const inner = primary();
+            const inner = worded ? expression(3) : primary();
             if (!specs.operator_not) fail('unknown', '!');
             setInput(result, 'OPERAND', inner.type ? {block: inner} : inner);
             return result;
@@ -982,6 +992,16 @@ export const parse = (source, specs, mode, env) => {
                 if (body) result.subs[`SUBSTACK${i + 1}`] = body;
             });
             if (second) result.subs[`SUBSTACK${total}`] = second;
+            return result;
+        }
+        // "until x:" and "while x:" without parentheses, like "if".
+        const loop = {until: 'control_repeat_until', while: 'control_while'}[token.value];
+        if (loop && specs[loop] && !['=', '+='].includes(peek(1).type)) {
+            at++;
+            const result = node(loop);
+            setInput(result, 'CONDITION', argument());
+            const inside = braces();
+            if (inside) result.subs.SUBSTACK = inside;
             return result;
         }
         const next = peek(1);
