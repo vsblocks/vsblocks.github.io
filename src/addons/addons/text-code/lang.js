@@ -569,10 +569,6 @@ export const parse = (source, specs, mode, env) => {
             at++;
             return {literal: token.value.toLowerCase(), tick: token};
         }
-        if (token.type === '-' && next.type === 'number') {
-            at += 2;
-            return {literal: `-${next.value}`};
-        }
         if (token.type === 'name' && token.value === '_') {
             at++;
             return {empty: true};
@@ -793,6 +789,16 @@ export const parse = (source, specs, mode, env) => {
         if (token.type === 'string' || token.type === 'number') {
             at++;
             return {literal: token.value};
+        }
+        if (eat('-')) {
+            // A negative number, or "0 - value" for anything else.
+            if (peek().type === 'number') return {literal: `-${tokens[at++].value}`};
+            if (!specs.operator_subtract) fail('unknown', '-');
+            const inner = primary();
+            const result = node('operator_subtract');
+            setInput(result, 'NUM1', {literal: '0'});
+            setInput(result, 'NUM2', inner.type ? {block: inner} : inner);
+            return result;
         }
         if (eat('!') || (token.value === 'not' && eat('name'))) {
             const result = node('operator_not');
