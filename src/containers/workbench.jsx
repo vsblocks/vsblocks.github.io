@@ -8,6 +8,7 @@ import StatusBar from '../components/workbench/status-bar.jsx';
 import SB3Downloader from './sb3-downloader.jsx';
 import translator from '../lib/vs-i18n';
 import {setPendingSound} from '../lib/pending-sound';
+import {openAsText, styleOfProject} from '../lib/text-code-project';
 import {
     activateTab,
     ASSETS_TAB_INDEX,
@@ -22,17 +23,29 @@ import {openExtensionLibrary} from '../reducers/modals';
 class Workbench extends React.Component {
     constructor (props) {
         super(props);
-        bindAll(this, ['handleKeyDown', 'closePalette', 'openCommands', 'openFiles', 'openGit',
+        bindAll(this, [
+            'handleProjectLoaded','handleKeyDown', 'closePalette', 'openCommands', 'openFiles', 'openGit',
             'openTab', 'openSprite', 'openCostume', 'openSound']);
         this.state = {palette: null};
     }
     componentDidMount () {
         window.addEventListener('keydown', this.handleKeyDown, true);
         window.addEventListener('vs:open-commands', this.openCommands);
+        this.props.vm.runtime.on('PROJECT_LOADED', this.handleProjectLoaded);
     }
     componentWillUnmount () {
         window.removeEventListener('keydown', this.handleKeyDown, true);
         window.removeEventListener('vs:open-commands', this.openCommands);
+        this.props.vm.runtime.off('PROJECT_LOADED', this.handleProjectLoaded);
+        clearTimeout(this.textCodeTimer);
+    }
+    handleProjectLoaded () {
+        clearTimeout(this.textCodeTimer);
+        // wait for the loading screen to go away before asking anything
+        this.textCodeTimer = setTimeout(() => {
+            const style = styleOfProject(this.props.vm);
+            if (style) openAsText(style);
+        }, 700);
     }
     handleKeyDown (e) {
         const key = String(e.key).toLowerCase();

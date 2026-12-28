@@ -1,3 +1,4 @@
+import {detectStyle, isJsonScript, loadExtensionsOf, openAsText, styleOfScript, withTextCode} from '../../../lib/text-code-project.js';
 export default async function ({ addon, console }) {
   const KEY = 'codeEditorTabbing';
   const STAMP = 'tabId';
@@ -194,6 +195,8 @@ export default async function ({ addon, console }) {
     tabTarget.extensionStorage ??= {};
     tabTarget.extensionStorage[KEY] = {
       v: 2,
+      // written by the Text Code addon, so the project reopens as text
+      textCode: tabTarget.extensionStorage[KEY]?.textCode,
       tabs: tabs.map(t => (t.view ? { id: t.id, name: t.name, view: t.view } : { id: t.id, name: t.name })),
       selected: selectedId,
       comments: { ...commentTabs }
@@ -996,7 +999,7 @@ export default async function ({ addon, console }) {
     const meta = tabById(id);
     if (!meta) return;
     try {
-      const text = vm.exportSbscriptTab(tabTarget.id, id);
+      const text = withTextCode(vm.exportSbscriptTab(tabTarget.id, id), tabTarget);
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
       link.download = `${meta.name.replace(/[\\/:*?"<>|]/g, '_')}${EXT}`;
@@ -1024,8 +1027,18 @@ export default async function ({ addon, console }) {
         const text = await file.text();
         if (target !== tabTarget) return;
         added = addTab(false, uniqueTabName(cleanName(file.name) || 'Imported'));
-        await vm.importSbscriptTab(target.id, text, added.id);
-        if (target === tabTarget) selectTab(added.id);
+        if (isJsonScript(text)) {
+          await vm.importSbscriptTab(target.id, text, added.id);
+          if (target === tabTarget) selectTab(added.id);
+          const style = styleOfScript(text);
+          if (style) openAsText(style);
+        } else {
+          // a .sbscript written as code (Text Code): the text editor turns it into blocks
+          if (loadExtensionsOf(vm, text)) await new Promise(resolve => setTimeout(resolve, 600));
+          if (target !== tabTarget) return;
+          selectTab(added.id);
+          if (!openAsText(detectStyle(text), {target, tabId: added.id, text})) removeTab(added.id, 'merge');
+        }
       } catch (err) {
         warn('import', err);
         if (added && target === tabTarget && !scriptsOf(added.id).length) removeTab(added.id, 'merge');

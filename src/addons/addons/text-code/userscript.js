@@ -6,6 +6,7 @@
 import {parse, print, nameOf, setIndent, CodeError} from './lang.js';
 import createEditor from './editor.js';
 import createBridge from './blocks.js';
+import {loadExtensionsOf, markTextCode, takeTextImport} from '../../../lib/text-code-project.js';
 
 export default async function ({addon}) {
     const Blockly = await addon.tab.traps.getBlockly();
@@ -73,6 +74,28 @@ export default async function ({addon}) {
 
     let editor = null;
 
+    // The "My Blocks" palette is only rebuilt when asked, so do it when the set of custom blocks changes.
+    let procedureList = null;
+    let paletteTimer = null;
+    const rebuildPalette = () => {
+        const current = workspace();
+        if (!current || !current.toolbox_ || (current.isDragging && current.isDragging())) return;
+        const list = current.getAllBlocks()
+            .filter(block => block.type === 'procedures_prototype')
+            .map(block => block.mutationToDom().outerHTML)
+            .sort()
+            .join('');
+        if (procedureList === list) return;
+        procedureList = list;
+        current.refreshToolboxSelection_();
+    };
+    // Blockly tells the VM about changes a moment later, and the palette also asks the VM
+    // (custom blocks of other tabs), so look after that.
+    const syncPalette = () => {
+        clearTimeout(paletteTimer);
+        paletteTimer = setTimeout(rebuildPalette, 60);
+    };
+
     const apply = () => {
         clearTimeout(timer);
         if (!pending || addon.self.disabled || contextKey() !== context) return;
@@ -86,6 +109,8 @@ export default async function ({addon}) {
                 const store = [];
                 return print([bridge.clone(tree)], bridge.specs(), mode(), store, names) + bridge.signature(store);
             });
+            if (trees.length) markTextCode(vm, mode());
+            syncPalette();
             pending = false;
             drafts.delete(context);
             const now = printWorkspace();
@@ -96,6 +121,8 @@ export default async function ({addon}) {
             else if (env.replaced.length) editor.replace(env.replaced);
             editor.setError(null);
         } catch (error) {
+            // pen.clear() and friends: add the extension and try again
+            if (error.message === 'unknown' && loadExtensionsOf(vm, source)) timer = setTimeout(apply, 600);
             editor.setError(describe(error), error.line);
         }
     };
@@ -122,9 +149,16 @@ export default async function ({addon}) {
             kept = now.kept;
             editor.reset(pending ? draft.text : now.text);
             editor.setError(null);
+            const imported = takeTextImport(vm);
+            if (imported !== null) {
+                pending = true;
+                editor.reset(imported);
+            }
             if (pending) apply();
+            syncPalette();
             return;
         }
+        syncPalette();
         if (pending) return;
         const now = printWorkspace();
         kept = now.kept;
