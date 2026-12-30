@@ -32,6 +32,8 @@ jobs:
         env:
           NODE_ENV: production
           NODE_OPTIONS: --openssl-legacy-provider --max-old-space-size=6144
+          # v8-compile-cache cannot load the ES modules some new dependencies ship
+          DISABLE_V8_COMPILE_CACHE: 1
         run: yarn webpack --bail
 
       - name: Prepare output
