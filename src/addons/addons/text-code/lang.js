@@ -574,7 +574,7 @@ export const parse = (source, specs, mode, env) => {
             at++;
             return {literal: token.value};
         }
-        if (isTruth(token) && alone) {
+        if (isTruth(token) && alone && !variables.includes(token.value)) {
             at++;
             return {literal: token.value.toLowerCase(), tick: token};
         }
@@ -821,7 +821,7 @@ export const parse = (source, specs, mode, env) => {
         at++;
         let name = token.value;
         if (name === '_') return {empty: true};
-        if (isTruth(token) && !params[name]) return {literal: name.toLowerCase(), tick: token};
+        if (isTruth(token) && !params[name] && !variables.includes(name)) return {literal: name.toLowerCase(), tick: token};
         if (params[name] && peek().type !== '(') {
             const result = node(params[name] === '%b' ?
                 'argument_reporter_boolean' : 'argument_reporter_string_number');
@@ -1049,6 +1049,15 @@ export const parse = (source, specs, mode, env) => {
         return value;
     };
 
+    // "forever" and "stop all" have no bump below: nothing can follow them.
+    const ends = block => {
+        if (block.type === 'control_stop') {
+            const option = block.fields.STOP_OPTION;
+            return !(option && String(option.value).startsWith('other'));
+        }
+        return Boolean(specs[block.type] && specs[block.type].cap);
+    };
+
     // Statements joined with next. Inside braces blank lines do not split anything.
     const sequence = inside => {
         let first = null;
@@ -1092,6 +1101,10 @@ export const parse = (source, specs, mode, env) => {
             if (startsScript && inside) fail('hat');
             if (comments.length) result.comment = comments.join('\n');
             comments = [];
+            if (last && ends(last)) {
+                at = before;
+                fail('after', nameOf(last.type));
+            }
             if (!first) first = result;
             else last.next = result;
             if (startsScript) return result;

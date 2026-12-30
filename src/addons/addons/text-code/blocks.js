@@ -77,6 +77,7 @@ export default function createBridge (Blockly, vm, mainWorkspace) {
                         boolean: [],
                         shadows: {...(FALLBACK[type] || {}), ...(shadows[type] || {})},
                         output: Boolean(block.outputConnection),
+                        cap: Boolean(block.previousConnection) && !block.nextConnection,
                         hat: !block.outputConnection && !block.previousConnection && Boolean(block.nextConnection),
                         mutation: null,
                         label: ''
@@ -260,6 +261,11 @@ export default function createBridge (Blockly, vm, mainWorkspace) {
 
     const procedures = workspace => {
         const result = {};
+        // Also the ones defined in other code tabs, which are not in this workspace.
+        const stored = vm.editingTarget ? Object.values(vm.editingTarget.blocks._blocks) : [];
+        for (const block of stored) {
+            if (block.opcode === 'procedures_prototype' && block.mutation) result[block.mutation.proccode] = true;
+        }
         for (const block of workspace.getAllBlocks()) {
             if (block.type === 'procedures_prototype' || block.type === 'procedures_call') {
                 result[block.getProcCode()] = true;

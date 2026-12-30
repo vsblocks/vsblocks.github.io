@@ -61,6 +61,7 @@ export default async function ({addon}) {
         loose: ['A value alone needs its own paragraph', 'Um valor solto precisa ficar separado por uma linha vazia'],
         hat: ['"on_…" and "define" cannot go inside another block', '"on_…" e "define" não podem ficar dentro de outro bloco'],
         brace: ['There is an extra "}"', 'Tem um "}" sobrando'],
+        after: ['Nothing can come after', 'Nada pode vir depois de'],
         blocks: ['These blocks could not be created', 'Não foi possível criar estes blocos']
     };
     const describe = error => {
