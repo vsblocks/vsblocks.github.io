@@ -197,6 +197,9 @@ export default async function ({ addon, console }) {
       v: 2,
       // written by the Text Code addon, so the project reopens as text
       textCode: tabTarget.extensionStorage[KEY]?.textCode,
+      // blocks imported from other sprites
+      imports: tabTarget.extensionStorage[KEY]?.imports,
+      importedCopies: tabTarget.extensionStorage[KEY]?.importedCopies,
       tabs: tabs.map(t => (t.view ? { id: t.id, name: t.name, view: t.view } : { id: t.id, name: t.name })),
       selected: selectedId,
       comments: { ...commentTabs }

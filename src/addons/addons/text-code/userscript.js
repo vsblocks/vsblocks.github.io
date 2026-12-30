@@ -6,6 +6,8 @@
 import {parse, print, nameOf, setIndent, CodeError} from './lang.js';
 import createEditor from './editor.js';
 import createBridge from './blocks.js';
+import {linksFromText, printImports, readImports} from './imports.js';
+import {copiesOf, definitionsOf, setImports} from '../../../lib/block-imports';
 import {loadExtensionsOf, markTextCode, takeTextImport} from '../../../lib/text-code-project.js';
 
 export default async function ({addon}) {
@@ -40,10 +42,23 @@ export default async function ({addon}) {
         return `${target.id}|${(tabs && tabs.selected) || ''}|${mode()}`;
     };
 
+    // Imported definitions are not part of the text: the import line stands for them.
+    const imported = () => {
+        const target = vm.editingTarget;
+        if (!target) return new Set();
+        const definitions = definitionsOf(target);
+        return new Set(Object.keys(copiesOf(target)).map(proccode => definitions.get(proccode)));
+    };
+    const onScreen = () => new Set(bridge.topBlocks(workspace()).map(block => block.id));
+
     const printWorkspace = () => {
         const store = [];
-        const trees = bridge.topBlocks(workspace()).map(block => bridge.toTree(block));
-        return {text: print(trees, bridge.specs(), mode(), store, bridge.names(workspace())), kept: store};
+        const hidden = imported();
+        const trees = bridge.topBlocks(workspace()).filter(block => !hidden.has(block.id))
+            .map(block => bridge.toTree(block));
+        const code = print(trees, bridge.specs(), mode(), store, bridge.names(workspace()));
+        const header = vm.editingTarget ? printImports(vm, onScreen(), mode()) : '';
+        return {text: header && code ? `${header}\n${code}` : header + code, kept: store};
     };
 
     const MESSAGES = {
@@ -62,6 +77,11 @@ export default async function ({addon}) {
         hat: ['"on_…" and "define" cannot go inside another block', '"on_…" e "define" não podem ficar dentro de outro bloco'],
         brace: ['There is an extra "}"', 'Tem um "}" sobrando'],
         after: ['Nothing can come after', 'Nada pode vir depois de'],
+        import: ['Write the import like: from Sprite1 import name', 'Escreva a importação assim: import {nome} from Ator1'],
+        sprite: ['There is no sprite called', 'Não existe o ator'],
+        importSelf: ['A sprite cannot import its own blocks:', 'Um ator não importa os próprios blocos:'],
+        importBlock: ['That sprite has no such custom block:', 'Esse ator não tem esse bloco:'],
+        importOwn: ['This sprite already has its own block', 'Este ator já tem um bloco próprio chamado'],
         blocks: ['These blocks could not be created', 'Não foi possível criar estes blocos']
     };
     const describe = error => {
@@ -102,14 +122,25 @@ export default async function ({addon}) {
         if (!pending || addon.self.disabled || contextKey() !== context) return;
         const source = editor.getText();
         try {
+            // imports come first: the code below may call the imported blocks
+            const {code, found} = readImports(source);
+            setImports(vm, vm.editingTarget, linksFromText(vm, onScreen(), found));
             const env = {kept, procedure: proccode => bridge.procedure(workspace(), proccode), newId: bridge.newId, replaced: [],
                 procedures: bridge.procedures(workspace()), ...bridge.names(workspace())};
-            const trees = parse(source, bridge.specs(), mode(), env);
+            const trees = parse(code, bridge.specs(), mode(), env);
+            const copies = copiesOf(vm.editingTarget);
+            const clash = trees.find(tree => tree.type === 'procedures_definition' &&
+                Object.values(tree.values).some(value => value.shadow && value.shadow.mutation &&
+                    copies[value.shadow.mutation.proccode]));
+            if (clash) {
+                const name = Object.values(clash.values)[0].shadow.mutation.proccode;
+                throw new CodeError('importOwn', source.split('\n').findIndex(row => /^define\b/.test(row)) + 1, name);
+            }
             const names = bridge.names(workspace());
             bridge.apply(workspace(), trees, tree => {
                 const store = [];
                 return print([bridge.clone(tree)], bridge.specs(), mode(), store, names) + bridge.signature(store);
-            });
+            }, imported());
             if (trees.length) markTextCode(vm, mode());
             syncPalette();
             pending = false;

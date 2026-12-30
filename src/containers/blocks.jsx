@@ -22,6 +22,7 @@ import defineDynamicBlock from '../lib/define-dynamic-block';
 import AddonHooks from '../addons/hooks';
 import LoadScratchBlocksHOC from '../lib/tw-load-scratch-blocks-hoc.jsx';
 import uid from "../lib/uid.js";
+import openImportDialog from '../lib/block-imports-dialog';
 
 import {connect} from 'react-redux';
 import {updateToolbox} from '../reducers/toolbox';
@@ -193,6 +194,23 @@ class Blocks extends React.Component {
         toolboxWorkspace.registerButtonCallback('MAKE_A_VARIABLE', varListButtonCallback(''));
         toolboxWorkspace.registerButtonCallback('MAKE_A_LIST', varListButtonCallback('list'));
         toolboxWorkspace.registerButtonCallback('MAKE_A_PROCEDURE', procButtonCallback);
+        toolboxWorkspace.registerButtonCallback('VS_IMPORT_BLOCKS', () => {
+            openImportDialog(this.props.vm, /^pt/.test(this.props.locale), added => {
+                this.placeBelow(added);
+                this.workspace.refreshToolboxSelection_();
+            });
+        });
+        const myBlocks = this.workspace.getToolboxCategoryCallback('PROCEDURE');
+        this.workspace.registerToolboxCategoryCallback('PROCEDURE', workspace => {
+            const items = myBlocks(workspace);
+            const button = document.createElement('button');
+            button.setAttribute('text', /^pt/.test(this.props.locale) ?
+                'Importar de outro ator' : 'Import from another sprite');
+            button.setAttribute('callbackKey', 'VS_IMPORT_BLOCKS');
+            const make = items.findIndex(item => item.getAttribute('callbackKey') === 'MAKE_A_PROCEDURE');
+            items.splice(make + 1, 0, button);
+            return items;
+        });
         toolboxWorkspace.registerButtonCallback('EXTENSION_CALLBACK', block => {
             this.props.vm.handleExtensionButtonPress(block.callbackData_);
         });
@@ -355,6 +373,31 @@ class Blocks extends React.Component {
         }
     }
 
+    // Put newly imported definitions under the scripts already there, where they cover nothing
+    placeBelow (ids) {
+        const top = this.workspace.getTopBlocks(false);
+        const added = top.filter(block => ids.includes(block.id));
+        const others = top.filter(block => !ids.includes(block.id));
+        if (!added.length || !others.length) return;
+        const spot = block => block.getRelativeToSurfaceXY();
+        const left = Math.min(...others.map(block => spot(block).x));
+        let y = Math.max(...others.map(block => spot(block).y + block.getHeightWidth().height)) + 40;
+        for (const block of added) {
+            const dx = left - spot(block).x;
+            const dy = y - spot(block).y;
+            block.moveBy(dx, dy);
+            // the note about where it came from goes along
+            const note = block.comment;
+            const saved = note && this.props.vm.editingTarget.comments[note.id];
+            if (saved) {
+                saved.x += dx;
+                saved.y += dy;
+                if (note.moveTo) note.moveTo(saved.x, saved.y);
+            }
+            y += block.getHeightWidth().height + 40;
+        }
+        this.workspace.centerOnBlock(added[0].id);
+    }
     attachVM () {
         this.workspace.addChangeListener(this.props.vm.blockListener);
         this.flyoutWorkspace = this.workspace

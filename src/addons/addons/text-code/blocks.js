@@ -275,8 +275,10 @@ export default function createBridge (Blockly, vm, mainWorkspace) {
     };
 
     // Changes only the scripts whose text changed, then lines all of them up in one column.
-    const apply = (workspace, trees, signatureOf) => {
-        const old = topBlocks(workspace).map(block => ({block, signature: signatureOf(toTree(block))}));
+    // "fixed": ids of scripts the text does not describe (imported blocks); they stay, at the bottom.
+    const apply = (workspace, trees, signatureOf, fixed = new Set()) => {
+        const top = topBlocks(workspace);
+        const old = top.filter(block => !fixed.has(block.id)).map(block => ({block, signature: signatureOf(toTree(block))}));
         const next = trees.map(tree => {
             const signature = signatureOf(tree);
             const index = old.findIndex(item => item.signature === signature);
@@ -301,7 +303,7 @@ export default function createBridge (Blockly, vm, mainWorkspace) {
         }
         for (const item of old) item.block.dispose(false);
         let y = 40;
-        for (const {block} of next) {
+        for (const {block} of [...next, ...top.filter(b => fixed.has(b.id)).map(block => ({block}))]) {
             const at = block.getRelativeToSurfaceXY();
             if (Math.abs(at.x - 40) > 1 || Math.abs(at.y - y) > 1) block.moveBy(40 - at.x, y - at.y);
             y += block.getHeightWidth().height + 40;

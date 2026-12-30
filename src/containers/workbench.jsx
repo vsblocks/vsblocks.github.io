@@ -9,6 +9,7 @@ import SB3Downloader from './sb3-downloader.jsx';
 import translator from '../lib/vs-i18n';
 import {setPendingSound} from '../lib/pending-sound';
 import {openAsText, styleOfProject} from '../lib/text-code-project';
+import {installBlockImports} from '../lib/block-imports';
 import {
     activateTab,
     ASSETS_TAB_INDEX,
@@ -32,12 +33,14 @@ class Workbench extends React.Component {
         window.addEventListener('keydown', this.handleKeyDown, true);
         window.addEventListener('vs:open-commands', this.openCommands);
         this.props.vm.runtime.on('PROJECT_LOADED', this.handleProjectLoaded);
+        this.uninstallImports = installBlockImports(this.props.vm);
     }
     componentWillUnmount () {
         window.removeEventListener('keydown', this.handleKeyDown, true);
         window.removeEventListener('vs:open-commands', this.openCommands);
         this.props.vm.runtime.off('PROJECT_LOADED', this.handleProjectLoaded);
         clearTimeout(this.textCodeTimer);
+        this.uninstallImports();
     }
     handleProjectLoaded () {
         clearTimeout(this.textCodeTimer);
