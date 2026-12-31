@@ -71,6 +71,26 @@ export const printImports = (vm, visible, mode) => {
     return lines.length ? `${lines.join('\n')}\n` : '';
 };
 
+// The sprites whose own custom blocks can be imported here, as autocomplete shows them
+export const importSources = (vm, say) => vm.runtime.targets
+    .filter(source => source.isOriginal && source !== vm.editingTarget)
+    .map(source => {
+        const copies = copiesOf(source);
+        const all = [...definitionsOf(source).keys()].filter(proccode => !copies[proccode]);
+        const written = proccode => {
+            const name = shortProc(proccode);
+            return quote(name && all.filter(other => shortProc(other) === name).length === 1 ? name : proccode);
+        };
+        const name = source.getName();
+        return {
+            name,
+            written: quote(name),
+            label: source.isStage ? say('Stage', 'Palco') : say('sprite', 'ator'),
+            blocks: all.map(proccode => ({written: written(proccode), label: say('block', 'bloco')}))
+        };
+    })
+    .filter(source => source.blocks.length);
+
 // The links the sprite should have once the written lines apply. Throws on a wrong name.
 export const linksFromText = (vm, visible, found) => {
     const target = vm.editingTarget;

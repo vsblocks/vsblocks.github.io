@@ -6,7 +6,7 @@
 import {parse, print, nameOf, setIndent, CodeError} from './lang.js';
 import createEditor from './editor.js';
 import createBridge from './blocks.js';
-import {linksFromText, printImports, readImports} from './imports.js';
+import {importSources, linksFromText, printImports, readImports} from './imports.js';
 import {copiesOf, definitionsOf, setImports} from '../../../lib/block-imports';
 import {loadExtensionsOf, markTextCode, takeTextImport} from '../../../lib/text-code-project.js';
 
@@ -234,6 +234,7 @@ export default async function ({addon}) {
                 workspace,
                 nameOf,
                 option,
+                importSources: () => importSources(vm, (en, pt) => (portuguese() ? pt : en)),
                 spriteName: () => (vm.editingTarget ? vm.editingTarget.getName() : 'code')
             });
         }

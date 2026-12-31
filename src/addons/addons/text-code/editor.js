@@ -1,6 +1,6 @@
 /* The text editor laid over the block area. */
 import {print, ALIASES} from './lang.js';
-import {callAt, choicesFor} from './complete.js';
+import {callAt, choicesFor, importAt} from './complete.js';
 import createExtras from './vscode.js';
 
 const KEYWORDS = new Set(['if', 'elif', 'multi_if', 'else', 'define', 'call', 'pass', 'and', 'or', 'not', 'true', 'false', 'warp',
@@ -11,7 +11,35 @@ const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace
 
 const COLOR = /^"(#[0-9a-fA-F]{6})"$/;
 
+const IMPORT_LINE = /^(?:from\b|import(?=\s*[{*]))/;
+
+// "from Sprite import block": words, sprite and block names each in their colour
+const highlightImport = (line, python) => {
+    const pattern = python ?
+        /(#.*)|("(?:\\.|[^"\\])*"?)|(from\b|import\b|\*)|([^\s"{},;*#]+)|(\s+|.)/g :
+        /(\/\/.*)|("(?:\\.|[^"\\])*"?)|(from\b|import\b|\*)|([^\s"{},;*/]+)|(\s+|.)/g;
+    let html = '';
+    // the sprite follows "from"; in the python style "import" then starts the block names
+    let sprite = false;
+    let match;
+    while ((match = pattern.exec(line))) {
+        const [text, comment, string, keyword, word] = match;
+        let kind = 'punct';
+        if (comment) kind = 'comment';
+        else if (keyword) {
+            kind = 'keyword';
+            if (keyword === 'from') sprite = true;
+            if (keyword === 'import') sprite = false;
+        } else if (string || word) {
+            kind = sprite ? 'sprite' : 'function';
+        }
+        html += `<span class="tc-${kind}">${escape(text)}</span>`;
+    }
+    return html;
+};
+
 const highlight = (line, python, swatches) => {
+    if (IMPORT_LINE.test(line)) return highlightImport(line, python);
     const pattern = /(\/\/.*|#.*)|("(?:\\.|[^"\\])*"?)|(\$[\p{L}\p{N}_]*)|(\d+(?:\.\d+)?)|([\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}\p{N}_]+)*)|(^\s+|\s+|.)/gu;
     let html = '';
     let match;
@@ -71,7 +99,7 @@ const chunk = (lines, start, python) => {
 // Lines that only close or continue a block cannot be moved on their own.
 const movable = line => line.trim() && !/^\s*(}|else\b)/.test(line);
 
-export default function createEditor ({Blockly, bridge, mode, portuguese, onInput, onApply, onReprint, workspace, nameOf, option, spriteName}) {
+export default function createEditor ({Blockly, bridge, mode, portuguese, onInput, onApply, onReprint, workspace, nameOf, option, spriteName, importSources}) {
     const python = () => mode() === 'python';
     const unit = () => ' '.repeat(Number(option('indentSize')) || 4);
     const say = (en, pt) => (portuguese() ? pt : en);
@@ -324,6 +352,8 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
             if (/^control_if|^data_(set|change)variable/.test(type)) continue;
             list.push({name: nameOf(type), label: spec.label, type});
         }
+        list.push({name: python() ? 'from' : 'import', label: say('blocks of another sprite', 'blocos de outro ator'),
+            insert: python() ? 'from ' : 'import {}', back: python() ? 0 : 1, next: true});
         list.push({name: 'if', label: say('if … then', 'se … então'),
             text: python() ? 'if _:\n    pass' : 'if (_) {\n}'});
         list.push({name: 'define', label: say('make a block', 'criar um bloco'),
@@ -352,6 +382,13 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         const choice = choices[index];
         closeMenu();
         if (!choice) return;
+        if (choice.insert) {
+            replace(wordRange[0], wordRange[1], choice.insert);
+            const caret = wordRange[0] + choice.insert.length - (choice.back || 0);
+            input.setSelectionRange(caret, caret);
+            if (choice.next) openMenu(false);
+            return;
+        }
         if (choice.option) {
             // A dropdown value takes the place of the argument, and nothing else.
             replace(wordRange[0], wordRange[1], choice.name);
@@ -461,8 +498,38 @@ export default function createEditor ({Blockly, bridge, mode, portuguese, onInpu
         return true;
     };
 
+    // On an import line: sprites and their blocks. True when this is such a line.
+    const openImport = forced => {
+        const position = input.selectionStart;
+        const value = input.value;
+        const lineStart = value.lastIndexOf('\n', position - 1) + 1;
+        let lineEnd = value.indexOf('\n', position);
+        if (lineEnd === -1) lineEnd = value.length;
+        const before = value.slice(lineStart, position);
+        if (input.selectionEnd !== position || !IMPORT_LINE.test(before)) return false;
+        const found = importAt(before, value.slice(position, lineEnd), importSources(), say);
+        if (!found) {
+            closeMenu();
+            return true;
+        }
+        const typed = found.typed.replace(/^"/, '').toLowerCase();
+        const matches = item => item.name.toLowerCase().includes(typed) || item.label.toLowerCase().includes(typed);
+        const starts = item => item.name.replace(/^"/, '').toLowerCase().startsWith(typed);
+        const listed = found.items.filter(matches).sort((a, b) => starts(b) - starts(a));
+        // a finished block name lets Enter make a new line
+        if (!listed.length || (!forced && found.kind === 'block' && listed.some(item => item.name === found.typed))) {
+            closeMenu();
+            return true;
+        }
+        wordRange = [position - found.typed.length, position + found.tail];
+        choices = listed;
+        showMenu(0);
+        return true;
+    };
+
     const openMenu = forced => {
         if (!forced && !option('suggestions')) return closeMenu();
+        if (openImport(forced)) return undefined;
         if (openDropdown(forced ? 'all' : 'typed')) return undefined;
         const position = input.selectionStart;
         const before = input.value.slice(0, position);
